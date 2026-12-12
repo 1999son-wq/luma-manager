@@ -488,3 +488,82 @@ test('Windows write check tries the folder instead of trusting access()', async 
   try { assert.equal(await host.canWrite(open), false); } finally { fsp2.mkdtemp = original; }
   assert.equal(await host.canWrite(path.join(root, 'missing')), false);
 });
+
+// raw.githubusercontent.com can serve an older catalog for a few minutes
+// after a release, even to a computer that already saw the newer one.
+test('a lagging server does not look like an outage', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, ['Adobe After Effects 2025']);
+  const file = path.join(root, 'catalog.json');
+  const serve = (serial) => fsp.writeFile(file, JSON.stringify({ schema: 1, serial, plugins: [] }));
+  const url = pathToFileURL(file).href;
+  const manager = newManager(host, url, { retryDelayMs: 0 });
+
+  await serve(5);
+  await manager.loadCatalog();
+  assert.equal((await manager.getStatus()).catalogError, null);
+
+  // Stale edge: old serial on every attempt. The cached copy is the newest
+  // seen, so no banner; the notice is kept for the log.
+  await serve(4);
+  await manager.loadCatalog();
+  let status = await manager.getStatus();
+  assert.equal(status.catalogError, null);
+  assert.equal(status.catalogNotice.code, 'CATALOG_ROLLBACK');
+  assert.equal(manager.getCatalog().serial, 5);
+
+  // The server catches up between retries: the new catalog is used.
+  let calls = 0;
+  const catchingUp = createManager({
+    host, managerVersion: '0.1.0', catalogUrl: 'https://example.test/catalog.json', allowUnsigned: true, retryDelayMs: 0,
+    fetchImpl: async () => {
+      calls += 1;
+      const body = JSON.stringify({ schema: 1, serial: calls < 2 ? 4 : 6, plugins: [] });
+      return { ok: true, status: 200, arrayBuffer: async () => Buffer.from(body) };
+    },
+  });
+  await catchingUp.loadCatalog();
+  status = await catchingUp.getStatus();
+  assert.equal(status.catalogError, null);
+  assert.equal(catchingUp.getCatalog().serial, 6);
+
+  // A real outage still says so.
+  const offline = createManager({
+    host, managerVersion: '0.1.0', catalogUrl: 'https://example.test/catalog.json', allowUnsigned: true, retryDelayMs: 0,
+    fetchImpl: async () => { throw Object.assign(new TypeError('fetch failed'), { code: undefined }); },
+  });
+  await offline.loadCatalog();
+  status = await offline.getStatus();
+  assert.equal(status.catalogError.offline, true);
+  assert.equal(offline.getCatalog().serial, 6);
+});
+
+test('a signature that keeps failing falls back without blaming the network', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, []);
+  const { privateKey, publicKey } = require('node:crypto').generateKeyPairSync('ed25519');
+  const keys = [publicKey.export({ type: 'spki', format: 'pem' })];
+  const body = (serial) => Buffer.from(JSON.stringify({ schema: 1, serial, plugins: [] }));
+  const sign = (bytes) => require('node:crypto').sign(null, bytes, privateKey).toString('base64');
+  let catalogBytes = body(1);
+  let sigText = sign(catalogBytes);
+  const fetchImpl = async (url) => {
+    const data = url.endsWith('.sig') ? Buffer.from(sigText) : catalogBytes;
+    return { ok: true, status: 200, arrayBuffer: async () => data };
+  };
+  const manager = createManager({ host, managerVersion: '0.1.0', catalogUrl: 'https://example.test/catalog.json', keys, fetchImpl, retryDelayMs: 0 });
+  await manager.loadCatalog();
+  assert.equal((await manager.getStatus()).catalogError, null);
+  // New catalog.json, old .sig (edges caught at different moments).
+  catalogBytes = body(2);
+  await manager.loadCatalog();
+  const { catalogError } = await manager.getStatus();
+  assert.equal(catalogError.code, 'CATALOG_SIGNATURE');
+  assert.equal(catalogError.cached, true);
+  assert.notEqual(catalogError.offline, true);
+  assert.equal(manager.getCatalog().serial, 1);
+  // Once the .sig matches, the new catalog is accepted.
+  sigText = sign(catalogBytes);
+  await manager.loadCatalog();
+  assert.equal(manager.getCatalog().serial, 2);
+});
