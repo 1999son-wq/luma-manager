@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('luma', {
   status: (options) => ipcRenderer.invoke('luma:status', options || {}),
   install: (id, options) => ipcRenderer.invoke('luma:install', { id, ...(options || {}) }),
   uninstall: (id) => ipcRenderer.invoke('luma:uninstall', { id }),
+  updateManager: () => ipcRenderer.invoke('luma:self-update'),
   saveSettings: (settings) => ipcRenderer.invoke('luma:settings', settings),
   open: (url) => ipcRenderer.invoke('luma:open', { url }),
   revealBackups: () => ipcRenderer.invoke('luma:reveal-backups'),

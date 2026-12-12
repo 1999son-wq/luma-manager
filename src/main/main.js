@@ -1,13 +1,13 @@
 'use strict';
 const path = require('node:path');
 
-// Elevated Windows run: apply one plan and exit before any window exists.
-const planFlag = process.argv.indexOf('--luma-privileged-plan');
-if (planFlag !== -1) {
+// Elevated Windows run: carry out one request and exit before any window exists.
+const requestFlag = process.argv.indexOf('--luma-privileged-request');
+if (requestFlag !== -1) {
   const { app } = require('electron');
-  const planFile = process.argv[planFlag + 1];
-  if (!planFile || !path.isAbsolute(planFile)) app.exit(2);
-  else require('../core/privileged').runPlanFile(planFile).then((result) => app.exit(result.ok ? 0 : 1), () => app.exit(1));
+  const requestFile = process.argv[requestFlag + 1];
+  if (!requestFile || !path.isAbsolute(requestFile)) app.exit(2);
+  else require('../core/privileged').runRequestFile(requestFile).then((result) => app.exit(result.ok ? 0 : 1), () => app.exit(1));
   return;
 }
 
@@ -15,10 +15,11 @@ const { app, BrowserWindow, ipcMain, net, shell, Menu } = require('electron');
 const { createHost } = require('../core/host');
 const { createManager } = require('../core/manager');
 const { runElevated } = require('../core/elevate');
+const selfUpdate = require('../core/selfupdate');
 const { TRUSTED_PUBLIC_KEYS } = require('../core/trust');
 const pkg = require('../../package.json');
 
-const CATALOG_URL = process.env.LUMA_CATALOG_URL || pkg.lumaManager.catalogUrl;
+const CATALOG_URL = (!app.isPackaged && process.env.LUMA_CATALOG_URL) || pkg.lumaManager.catalogUrl;
 // Unsigned catalogs are a development convenience only.
 const ALLOW_UNSIGNED = !app.isPackaged && (process.env.LUMA_ALLOW_UNSIGNED_CATALOG === '1' || TRUSTED_PUBLIC_KEYS.length === 0);
 
@@ -42,7 +43,8 @@ const manager = createManager({
   fetchImpl: (url, options) => net.fetch(url, options),
   allowUnsigned: ALLOW_UNSIGNED,
   allowInsecureUrls: !app.isPackaged,
-  elevate: (ops) => runElevated(host, ops, {
+  minCatalogSerial: pkg.lumaManager.minCatalogSerial || 0,
+  elevate: (request) => runElevated(host, request, {
     execPath: process.execPath,
     helperPath: path.join(__dirname, '..', 'core', 'privileged.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`),
     appArgs: process.defaultApp ? [app.getAppPath()] : [],
@@ -73,11 +75,49 @@ ipcMain.handle('luma:status', async (_event, { refresh = false } = {}) => {
       await manager.loadCatalog();
       catalogLoadedAt = Date.now();
     }
-    return { result: { ...(await manager.getStatus()), busy } };
+    const status = await manager.getStatus();
+    return { result: { ...status, busy, managerUpdate: managerUpdateStatus() } };
   } catch (error) {
     return serializeError(error);
   }
 });
+
+// The manager's own update, with whether this copy can replace itself.
+function managerUpdateStatus() {
+  const update = selfUpdate.availableUpdate(manager.getCatalog(), app.getVersion(), host.key);
+  if (!update) return null;
+  let blocked = null;
+  if (!app.isPackaged) blocked = 'DEVELOPMENT';
+  else if (host.key === 'mac') blocked = selfUpdate.locateMacBundle(host.path, process.execPath).error || null;
+  return { ...update, blocked };
+}
+
+ipcMain.handle('luma:self-update', () => exclusive(async () => {
+  const status = managerUpdateStatus();
+  if (!status) throw Object.assign(new Error('LUMA Manager is up to date'), { code: 'NO_UPDATE' });
+  if (status.blocked) throw Object.assign(new Error('This copy cannot update itself'), { code: status.blocked });
+  const prepared = await selfUpdate.prepareUpdate({
+    host, catalog: manager.getCatalog(), currentVersion: app.getVersion(), execPath: process.execPath,
+    fetchImpl: (url, options) => net.fetch(url, options),
+    onProgress: (progress) => sendProgress('__manager__', progress),
+  });
+  sendProgress('__manager__', { phase: 'restart' });
+  if (prepared.platform === 'mac') {
+    await selfUpdate.swapMac({ host, ...prepared });
+    app.relaunch();
+  } else {
+    // The installer is per-machine and asks Windows for administrator rights
+    // itself, which a plain spawn cannot do, so it starts through the shell.
+    // NSIS: /S silent, --updated keeps settings, --force-run starts the new version.
+    const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+    const command = `try { Start-Process -FilePath ${quote(prepared.file)} -ArgumentList '/S','--updated','--force-run' -ErrorAction Stop; exit 0 } catch { exit 1223 }`;
+    const powershell = path.join(host.paths.systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const launched = await host.exec(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')]);
+    if (launched.code !== 0) throw Object.assign(new Error('The update was cancelled'), { code: 'USER_CANCELLED' });
+  }
+  setTimeout(() => app.exit(0), 300);
+  return { version: prepared.version };
+}));
 
 ipcMain.handle('luma:install', (_event, { id, aeTargets, allowUnsignedCep }) => exclusive(() =>
   manager.install(String(id), {
@@ -140,6 +180,11 @@ app.on('second-instance', () => {
 
 app.whenReady().then(() => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  // Remove the previous bundle left beside the app by a self-update.
+  if (app.isPackaged && host.key === 'mac') {
+    const located = selfUpdate.locateMacBundle(host.path, process.execPath);
+    if (located.bundle) selfUpdate.cleanupMac(host, located.bundle);
+  }
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

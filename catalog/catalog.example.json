@@ -1,8 +1,23 @@
 {
   "schema": 1,
+  "serial": 1,
   "manager": {
     "latestVersion": "0.1.0",
-    "downloadUrl": "https://github.com/1999son-wq/luma-releases/releases/latest"
+    "downloadUrl": "https://github.com/1999son-wq/luma-releases/releases",
+    "platforms": {
+      "mac": {
+        "version": "0.1.0",
+        "url": "https://github.com/1999son-wq/luma-releases/releases/download/manager-0.1.0/LUMA-Manager-0.1.0-mac.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1
+      },
+      "win": {
+        "version": "0.1.0",
+        "url": "https://github.com/1999son-wq/luma-releases/releases/download/manager-0.1.0/LUMA-Manager-Setup-0.1.0.exe",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1
+      }
+    }
   },
   "plugins": [
     {
@@ -27,12 +42,21 @@
           "size": 1,
           "root": "LUMAColor-AE2024-mac-1.0.13",
           "components": [
-            { "type": "ae-plugin", "source": "LUMA Color.plugin" },
+            {
+              "type": "ae-plugin",
+              "source": "LUMA Color.plugin"
+            },
             {
               "type": "cep-extension",
               "source": "LUMAColorPanel",
-              "cepVersions": [11, 12],
-              "versionProbe": { "file": "CSXS/manifest.xml", "pattern": "ExtensionBundleVersion=\"([^\"]+)\"" }
+              "cepVersions": [
+                11,
+                12
+              ],
+              "versionProbe": {
+                "file": "CSXS/manifest.xml",
+                "pattern": "ExtensionBundleVersion=\"([^\"]+)\""
+              }
             }
           ]
         },
@@ -42,12 +66,21 @@
           "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
           "size": 1,
           "components": [
-            { "type": "ae-plugin", "source": "LUMAColor.aex" },
+            {
+              "type": "ae-plugin",
+              "source": "LUMAColor.aex"
+            },
             {
               "type": "cep-extension",
               "source": "LUMAColorPanel",
-              "cepVersions": [11, 12],
-              "versionProbe": { "file": "CSXS/manifest.xml", "pattern": "ExtensionBundleVersion=\"([^\"]+)\"" }
+              "cepVersions": [
+                11,
+                12
+              ],
+              "versionProbe": {
+                "file": "CSXS/manifest.xml",
+                "pattern": "ExtensionBundleVersion=\"([^\"]+)\""
+              }
             }
           ]
         }
@@ -67,13 +100,23 @@
           "url": "https://github.com/1999son-wq/luma-releases/releases/download/luma-text-fill-1.8.0/LUMATextFill-mac-1.8.0.zip",
           "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
           "size": 1,
-          "components": [{ "type": "ae-plugin", "source": "LUMA Text Fill.plugin" }]
+          "components": [
+            {
+              "type": "ae-plugin",
+              "source": "LUMA Text Fill.plugin"
+            }
+          ]
         },
         "win": {
           "url": "https://github.com/1999son-wq/luma-releases/releases/download/luma-text-fill-1.8.0/LUMATextFill-win-x64-1.8.0.zip",
           "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
           "size": 1,
-          "components": [{ "type": "ae-plugin", "source": "LUMA Text Fill.aex" }]
+          "components": [
+            {
+              "type": "ae-plugin",
+              "source": "LUMA Text Fill.aex"
+            }
+          ]
         }
       }
     },
@@ -93,9 +136,19 @@
           "size": 1,
           "root": "MyKit-mac-0.1.0",
           "components": [
-            { "type": "scriptui-panel", "source": "MyKit Paste.jsx" },
-            { "type": "scriptui-panel", "source": "MyKit_lib.jsxinc" },
-            { "type": "user-files", "source": "clipkit", "dest": "MyKit/bin/clipkit" }
+            {
+              "type": "scriptui-panel",
+              "source": "MyKit Paste.jsx"
+            },
+            {
+              "type": "scriptui-panel",
+              "source": "MyKit_lib.jsxinc"
+            },
+            {
+              "type": "user-files",
+              "source": "clipkit",
+              "dest": "MyKit/bin/clipkit"
+            }
           ]
         }
       }

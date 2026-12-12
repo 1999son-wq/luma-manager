@@ -19,8 +19,10 @@ src/core/        설치 엔진 (순수 Node, Electron 없이 테스트 가능)
   download.js      다운로드 + 크기/SHA-256 확인
   zip.js           압축 해제 전 ZIP 경로 검사 (zip-slip, 심볼릭 링크 차단)
   host.js          OS별 경로, AE 감지, ditto/tar, CEP PlayerDebugMode
+  selfupdate.js    매니저 자체 업데이트 (Mac: .app 교체, Windows: 설치 파일 실행)
   elevate.js       관리자 권한 실행 (macOS osascript / Windows UAC)
-  privileged.js    관리자 권한으로 실행되는 부분. 경로를 다시 검증함
+  privileged.js    관리자 권한으로 실행되는 부분. 서명된 카탈로그를 직접 검증하고 경로를 스스로 정함
+  safefs.js        관리자 쪽 경로 검사 (링크·정션 거부, 소유자 확인, 폴더 권한 잠금)
 src/main/        Electron 메인 프로세스, preload
 src/renderer/    UI (HTML/CSS/JS, 외부 라이브러리 없음)
 tools/catalog.mjs  릴리스 도구: 키 생성, 패키지 등록, 서명
@@ -58,7 +60,7 @@ public repo "luma-releases" (예시)
 
 ```bash
 npm install
-node tools/catalog.mjs keygen          # 개인키: ~/.luma-manager/catalog-signing-key.pem (저장소 밖, 꼭 백업)
+node tools/catalog.mjs keygen          # 개인키: ~/.luma-manager/catalog-signing-key.pem (암호로 잠김, 저장소 밖, 꼭 백업)
 git add src/core/trust.js && git commit -m "Add catalog signing key"
 ```
 
@@ -81,6 +83,29 @@ git add src/core/trust.js && git commit -m "Add catalog signing key"
    ```
    `add` 명령은 ZIP을 검사하고, 카탈로그에 적힌 구성 요소(`LUMA Color.plugin`, `LUMAColorPanel` 등)가 다 들어 있는지 확인한 뒤 크기·해시·버전을 기록합니다. Mac과 Windows 버전은 따로 올릴 수 있습니다.
 4. `catalog.json`과 `catalog.json.sig`를 커밋하고 푸시합니다. 고객이 앱을 열거나 새로고침하면 업데이트가 표시됩니다.
+
+## LUMA Manager 새 버전 올리기 (자체 업데이트)
+
+고객의 매니저는 시작할 때 카탈로그를 읽습니다. `manager.platforms`에 자기보다 새 버전이 있으면 "지금 업데이트" 버튼을 보여 줍니다. 버튼을 누르면 다음 순서로 진행합니다.
+1. 파일을 받고, 서명된 카탈로그의 SHA-256과 대조합니다.
+2. Mac: 같은 폴더에 새 `.app`을 풀고 번들 ID와 버전을 확인한 뒤, 기존 앱과 바꾸고 다시 시작합니다.
+3. Windows: 설치 파일을 조용히(`/S`) 실행하고 새 버전을 시작합니다.
+
+앱이 직접 받은 파일이라 Mac의 "그래도 열기"나 Windows SmartScreen 경고가 다시 뜨지 않습니다. Mac에서 DMG 안에서 실행 중이거나 응용 프로그램 폴더로 옮기지 않은 경우에는 앱 안에서 업데이트할 수 없습니다. 이때는 그 이유와 다운로드 링크만 보여 줍니다.
+
+1. `package.json`의 `version`을 올리고 merge합니다.
+2. Actions에서 **Run workflow**로 빌드하고, 결과물(Artifacts)을 받습니다.
+3. 결과물을 `luma-releases`의 Release에 올립니다. Mac은 `.zip`(자체 업데이트용)과 `.dmg`(처음 설치용)를, Windows는 `.exe`를 올립니다.
+4. 카탈로그에 등록하고 서명합니다.
+   ```bash
+   node tools/catalog.mjs manager --catalog ../luma-releases/catalog.json --platform mac --version 0.2.0 \
+     --file LUMA-Manager-0.2.0-mac.zip --url https://github.com/1999son-wq/luma-releases/releases/download/manager-0.2.0/LUMA-Manager-0.2.0-mac.zip
+   node tools/catalog.mjs manager --catalog ../luma-releases/catalog.json --platform win --version 0.2.0 \
+     --file LUMA-Manager-Setup-0.2.0.exe --url https://github.com/1999son-wq/luma-releases/releases/download/manager-0.2.0/LUMA-Manager-Setup-0.2.0.exe
+   node tools/catalog.mjs sign --catalog ../luma-releases/catalog.json
+   ```
+
+`add`와 `manager` 명령은 카탈로그의 `serial`을 1씩 올립니다. 앱은 이미 본 것보다 `serial`이 낮은 카탈로그를 거부합니다. 그래서 누군가 예전에 서명된 오래된 카탈로그를 다시 내보내도 고객이 구버전으로 되돌아가지 않습니다. 카탈로그를 손으로 고칠 때도 `serial`을 올린 뒤 서명하세요.
 
 새 플러그인을 추가할 때는 `catalog.json`에 항목(id, name, description, `platforms.<os>.components`)을 먼저 직접 작성합니다. 그다음 `add` 명령을 실행합니다. 형식은 `catalog/catalog.example.json`을 참고하세요.
 
@@ -117,10 +142,41 @@ LUMA_CATALOG_URL=file:///path/catalog.json LUMA_ALLOW_UNSIGNED_CATALOG=1 npm sta
 - macOS (Apple Developer Program, 연 99달러): `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
 - Windows: `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`. 무료로는 매니저를 오픈소스로 공개하고 SignPath Foundation에 신청하는 방법이 있습니다.
 
+## 보안 설계
+
+공격자를 두 종류로 보고 막습니다.
+
+**1. 다운로드 서버나 네트워크를 장악한 공격자**
+- 앱은 `trust.js`의 키로 서명된 카탈로그만 믿습니다. 서명 개인키는 개발자 Mac에만 있고, 암호로 잠겨 있습니다.
+- 카탈로그의 `serial`이 이전에 본 값보다 낮으면 거부합니다. 그래서 예전에 서명한 카탈로그를 다시 보내 구버전으로 되돌리는 공격이 통하지 않습니다. `package.json`의 `lumaManager.minCatalogSerial`로 하한도 정할 수 있습니다.
+- `sign`은 공개된 카탈로그보다 serial이 높아야 서명합니다.
+- ZIP과 매니저 설치 파일은 카탈로그의 크기·SHA-256이 맞아야 씁니다.
+- ZIP은 풀기 전에 위험한 경로(`..`, 절대 경로, `:`, 역슬래시)와 심볼릭 링크를 검사합니다. 매니저 자체 업데이트만 예외로 링크를 허용하고, 풀고 나서 링크가 앱 안을 가리키는지 확인합니다.
+
+**2. 고객 컴퓨터에서 같은 사용자 권한으로 도는 악성 프로그램**
+이 프로그램이 관리자 비밀번호 입력을 틈타 시스템 파일을 바꾸지 못하게 하는 것이 목표입니다.
+- 관리자 쪽(`privileged.js`)은 일반 권한 쪽이 보낸 내용을 믿지 않습니다. 받는 것은 "어떤 플러그인을, 어느 AE에"뿐입니다.
+  - 카탈로그 원본과 서명을 받아 관리자 쪽에서 다시 검증합니다.
+  - ZIP은 관리자 전용 폴더로 복사한 뒤(링크면 거부) 크기와 해시를 다시 확인하고 그 자리에서 풉니다.
+  - 복사할 파일과 설치 위치는 관리자 쪽이 카탈로그에서 직접 정합니다. 설치 위치는 관리자 쪽이 찾은 AE `Plug-ins` 폴더 바로 아래만 허용합니다.
+  - 삭제는 그 플러그인의 이펙트 이름에만 허용하고, 그 밖의 요청은 실행하지 않고 보고만 합니다.
+- AE 폴더 확인 (macOS): 실제 경로(링크 없음)여야 하고, root 소유에 다른 사용자가 쓸 수 없어야 하며, 앱의 번들 ID가 `com.adobe.AfterEffects`여야 합니다.
+- 결과 파일은 요청 파일 옆이 아니라 관리자 쪽이 잠근 `LUMA Manager/Results/`에 씁니다. 결과 파일 이름은 매번 새로 만드는 난수입니다. 백업과 작업 폴더도 같은 곳에 둡니다.
+  - Windows에서는 `%ProgramData%\LUMA Manager`의 권한을 Administrators·SYSTEM 전체, Users 읽기로 다시 설정합니다.
+  - 정션이 있으면 거부합니다.
+- 관리자 단계는 사용자 환경 변수를 물려받지 않습니다.
+  - macOS: `env -i`로 비웁니다.
+  - Windows: 시스템 폴더를 HKLM 레지스트리에서 읽습니다.
+  - Electron 퓨즈로 `NODE_OPTIONS`와 `--inspect`를 끕니다.
+- Windows 설치는 `C:\Program Files`에 하는 관리자 설치(perMachine)입니다. 관리자로 실행되는 앱 파일을 일반 사용자가 바꿀 수 없게 하려는 것입니다.
+
+**남는 한계**
+- macOS의 `/Applications`는 admin 그룹이 쓸 수 있습니다. 관리자 계정을 쓰는 고객이라면 같은 사용자 권한의 악성 프로그램이 `LUMA Manager.app` 자체를 바꿔치기할 수 있습니다. Apple 서명과 공증, 그리고 이를 확인하는 별도 도우미(SMAppService)가 있어야 완전히 막을 수 있습니다. 서명 없이 배포하는 동안은 그대로 남는 문제입니다. 일반적인 macOS 앱 대부분도 같은 조건입니다.
+- 서명하지 않은 Windows 설치 파일과 Mac 앱은 처음 실행할 때 경고가 뜹니다(`luma-releases/INSTALL.md` 참고).
+
 ## 아직 안 된 것
 
 - **유료(Full) 버전 보호:** 지금은 카탈로그에 올린 ZIP을 누구나 받을 수 있습니다. Full 에디션을 판매하려면 라이선스 키를 확인하고 서명된 임시 URL을 내주는 다운로드 서버가 필요합니다. 현재는 Trial이나 무료 배포본을 올리는 것을 전제로 합니다.
-- **매니저 자체 자동 업데이트:** 새 버전이 나오면 배너와 다운로드 링크만 보여 줍니다. 자동 업데이트(electron-updater)는 앱 서명 후에 붙이는 것이 좋습니다.
 - **실제 Mac/Windows 검증:** 테스트는 Linux에서 가짜 Mac 폴더 구조로 했습니다. 실제 OS에서 확인해야 할 항목:
   - 관리자 권한 요청(osascript / UAC)
   - `ditto`와 `tar` 압축 해제

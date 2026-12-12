@@ -9,7 +9,7 @@ const { pathToFileURL } = require('node:url');
 const { createHost } = require('../src/core/host');
 
 async function tempDir(prefix = 'luma-test-') {
-  return fsp.mkdtemp(path.join(os.tmpdir(), prefix));
+  return fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), prefix)));
 }
 
 async function writeFiles(base, files) {
@@ -36,6 +36,7 @@ async function fakeMac(root, aeVersions = ['2024', '2025'], { running = false } 
     await fsp.mkdir(path.join(root, `Applications/Adobe After Effects ${version}/Adobe After Effects ${version}.app/Contents`), { recursive: true });
     await fsp.mkdir(path.join(root, `Applications/Adobe After Effects ${version}/Plug-ins`), { recursive: true });
   }
+  await fsp.mkdir(path.join(root, 'Library/Application Support'), { recursive: true });
   const calls = [];
   const exec = async (file, args) => {
     calls.push([file, ...args]);

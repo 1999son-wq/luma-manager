@@ -93,7 +93,9 @@ async function applyOps(host, ops, { onStep } = {}) {
 // Keep the newest `keep` backup folders of one plug-in.
 async function pruneBackups(host, dir, keep = 3) {
   let entries;
-  try { entries = (await fsp.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return; }
+  // Links are never followed or deleted through (a planted link could point
+  // anywhere); only real folders count as backups.
+  try { entries = (await fsp.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory() && !e.isSymbolicLink()).map((e) => e.name); } catch { return; }
   entries.sort().reverse();
   for (const name of entries.slice(keep)) await fsp.rm(host.path.join(dir, name), { recursive: true, force: true }).catch(() => {});
 }

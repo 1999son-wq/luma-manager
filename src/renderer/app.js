@@ -121,6 +121,23 @@
     else toast(fill(t().doneUninstall, { name: local(plugin.name) }), 'success');
   }
 
+  async function runManagerUpdate() {
+    const update = ui.status.managerUpdate;
+    const ok = await confirmDialog({ title: fill(t().selfUpdateTitle, { v: update.version }), body: t().selfUpdateBody, ok: t().updateNow });
+    if (!ok) return;
+    ui.working = '__manager__';
+    ui.progress.__manager__ = { phase: 'download', received: 0, total: update.size };
+    render();
+    const response = await api.updateManager();
+    // On success the app exits and the new version starts.
+    if (response.error) {
+      ui.working = null;
+      delete ui.progress.__manager__;
+      await load();
+      toast(errorText(response.error), 'error');
+    }
+  }
+
   async function updateAll() {
     for (const plugin of ui.status.plugins.filter((p) => p.status === 'update-available')) {
       if (!(await runInstall(plugin, undefined))) break;
@@ -139,8 +156,23 @@
     box.replaceChildren();
     if (s.aeRunning) box.append(banner('warn', t().aeRunning));
     if (s.catalogError) box.append(banner(s.catalogError.offline ? 'warn' : 'error', s.catalogError.offline ? t().offline : `${t().catalogFailed} ${errorText(s.catalogError)}`));
+    const update = s.managerUpdate;
     const latest = s.latestManager;
-    if (latest && compareVersions(latest.latestVersion, s.managerVersion) > 0) {
+    if (update) {
+      const progress = ui.progress.__manager__;
+      const text = fill(t().managerUpdate, { v: update.version });
+      let action = null;
+      if (progress) {
+        const ratio = progress.phase === 'download' && progress.total ? ` ${Math.round((progress.received / progress.total) * 100)}%` : '';
+        action = el('span', { class: 'muted' }, `${t().phase[progress.phase] || ''}${ratio}`);
+      } else if (!update.blocked) {
+        action = el('button', { class: 'primary', type: 'button', disabled: Boolean(ui.working), onclick: runManagerUpdate }, t().updateNow);
+      } else if (latest && latest.downloadUrl) {
+        action = el('button', { class: 'link', type: 'button', onclick: () => api.open(latest.downloadUrl) }, t().download);
+      }
+      const message = update.blocked === 'MOVE_TO_APPLICATIONS' ? `${text}\n${t().moveToApplications}` : text;
+      box.append(banner('info', message, action));
+    } else if (latest && compareVersions(latest.latestVersion, s.managerVersion) > 0) {
       box.append(banner('info', fill(t().managerUpdate, { v: latest.latestVersion }),
         latest.downloadUrl ? el('button', { class: 'link', type: 'button', onclick: () => api.open(latest.downloadUrl) }, t().download) : null));
     }
@@ -267,7 +299,7 @@
   api.onProgress((progress) => {
     if (!ui.progress[progress.id]) return;
     ui.progress[progress.id] = progress;
-    renderPlugins();
+    if (progress.id === '__manager__') renderBanners(); else renderPlugins();
   });
   $('refresh').addEventListener('click', () => load(true));
   $('update-all').addEventListener('click', updateAll);
