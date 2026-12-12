@@ -12,6 +12,14 @@
 //       makes sure every component listed for the plug-in is inside, and
 //       writes url, sha256, size and version for that platform.
 //
+//   node tools/catalog.mjs manager --catalog FILE --platform mac|win --version X.Y.Z
+//       --file FILE --url HTTPS_URL [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
+//       Record a LUMA Manager build for self-update: the mac .zip (not the
+//       .dmg) or the Windows setup .exe.
+//
+//   Both add and manager raise the catalog's "serial" by one. The app refuses
+//   a catalog whose serial is lower than one it has already seen.
+//
 //   node tools/catalog.mjs sign --catalog FILE [--key FILE]
 //       Validate the catalog and write FILE.sig.
 //
@@ -116,10 +124,44 @@ async function add(opts) {
   plugin.version = versions.sort(compare).at(-1);
   const notes = Object.fromEntries(['ko', 'en', 'ja'].filter((l) => opts[`notes-${l}`]).map((l) => [l, opts[`notes-${l}`]]));
   if (Object.keys(notes).length) plugin.releaseNotes = notes;
+  catalog.serial = (catalog.serial || 0) + 1;
   validateCatalog(catalog);
   writeJson(catalogFile, catalog);
   console.log(`${id} ${platform} ${version}: ${build.size} bytes, sha256 ${build.sha256}${root ? `, root "${root}"` : ''}`);
   console.log('Next: upload the ZIP to that URL, then run "sign".');
+}
+
+async function manager(opts) {
+  const catalogFile = need(opts, 'catalog');
+  const platform = need(opts, 'platform');
+  const version = need(opts, 'version');
+  const file = need(opts, 'file');
+  const url = need(opts, 'url');
+  if (!['mac', 'win'].includes(platform)) die('--platform must be mac or win');
+  if (!isValid(version)) die(`invalid version ${version}`);
+  if (platform === 'mac') {
+    if (!file.endsWith('.zip')) die('use the mac .zip (the .dmg is for first installs)');
+    const entries = checkEntries(await listEntries(file), { allowSymlinks: true });
+    if (!entries.some((e) => e.name === 'LUMA Manager.app/Contents/Info.plist')) die('the ZIP must contain "LUMA Manager.app" at its top level');
+  } else if (!file.endsWith('.exe')) {
+    die('use the Windows setup .exe');
+  }
+  const catalog = readJson(catalogFile);
+  const bytes = fs.readFileSync(file);
+  catalog.manager = catalog.manager || { latestVersion: version };
+  catalog.manager.platforms = catalog.manager.platforms || {};
+  catalog.manager.platforms[platform] = {
+    version, url, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
+  };
+  const { compare } = require('../src/core/version.js');
+  catalog.manager.latestVersion = Object.values(catalog.manager.platforms).map((b) => b.version).sort(compare).at(-1);
+  const notes = Object.fromEntries(['ko', 'en', 'ja'].filter((l) => opts[`notes-${l}`]).map((l) => [l, opts[`notes-${l}`]]));
+  if (Object.keys(notes).length) catalog.manager.releaseNotes = notes;
+  catalog.serial = (catalog.serial || 0) + 1;
+  validateCatalog(catalog);
+  writeJson(catalogFile, catalog);
+  console.log(`LUMA Manager ${platform} ${version}: ${bytes.length} bytes, sha256 ${catalog.manager.platforms[platform].sha256}`);
+  console.log('Next: upload the file to that URL, then run "sign".');
 }
 
 function sign(opts) {
@@ -144,7 +186,7 @@ function verify(opts) {
 }
 
 const opts = args(process.argv.slice(2));
-const commands = { keygen, add, sign, verify };
+const commands = { keygen, add, manager, sign, verify };
 const command = commands[opts._[0]];
 if (!command) die(`usage: node tools/catalog.mjs ${Object.keys(commands).join('|')} [options]  (see the top of this file)`);
 await command(opts);

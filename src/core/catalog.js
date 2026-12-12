@@ -85,10 +85,26 @@ function validateCatalog(catalog, { allowInsecureUrls = false } = {}) {
       build.components.forEach((component, index) => validateComponent(component, `${at} component ${index}`));
     }
   }
+  if (catalog.serial !== undefined && (!Number.isSafeInteger(catalog.serial) || catalog.serial < 0)) {
+    throw new CatalogError('serial must be a non-negative integer');
+  }
   if (catalog.manager !== undefined) {
     const manager = catalog.manager;
     if (!manager || !isValid(manager.latestVersion)) throw new CatalogError('manager.latestVersion is invalid');
     if (manager.downloadUrl !== undefined && !/^https:\/\//.test(manager.downloadUrl)) throw new CatalogError('manager.downloadUrl must use https');
+    if (manager.releaseNotes !== undefined && !isLocalized(manager.releaseNotes)) throw new CatalogError('manager.releaseNotes is invalid');
+    // Installers for the manager's own update: a .zip holding the .app on
+    // macOS, the NSIS setup .exe on Windows.
+    for (const [platform, build] of Object.entries(manager.platforms || {})) {
+      const at = `manager (${platform})`;
+      if (!PLATFORMS.includes(platform)) throw new CatalogError(`${at}: unknown platform`);
+      if (!build || !isValid(build.version)) throw new CatalogError(`${at}: invalid version`);
+      let url;
+      try { url = new URL(build.url); } catch { throw new CatalogError(`${at}: invalid url`); }
+      if (url.protocol !== 'https:' && !(allowInsecureUrls && ['http:', 'file:'].includes(url.protocol))) throw new CatalogError(`${at}: downloads must use https`);
+      if (!/^[0-9a-f]{64}$/.test(build.sha256 || '')) throw new CatalogError(`${at}: invalid sha256`);
+      if (!Number.isSafeInteger(build.size) || build.size <= 0) throw new CatalogError(`${at}: invalid size`);
+    }
   }
   return catalog;
 }

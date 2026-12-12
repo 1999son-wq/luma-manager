@@ -55,8 +55,15 @@ function createManager({
     try {
       const bytes = await fetchBytes(catalogUrl);
       const signature = allowUnsigned ? '' : (await fetchBytes(`${catalogUrl}.sig`)).toString('utf8');
-      catalog = parseCatalog(bytes, signature, options);
+      const fresh = parseCatalog(bytes, signature, options);
+      // A replayed older catalog (still validly signed) must not roll
+      // customers back to an older plug-in or manager.
+      const state = await readState();
+      const serial = fresh.serial || 0;
+      if (serial < (state.catalogSerial || 0)) throw fail('CATALOG_ROLLBACK', 'The server returned an older catalog than this computer has already seen');
+      catalog = fresh;
       catalogError = null;
+      if (serial > (state.catalogSerial || 0)) { state.catalogSerial = serial; await writeState(state); }
       await fsp.mkdir(host.paths.appData, { recursive: true });
       await fsp.writeFile(cacheFile, JSON.stringify({ catalog: bytes.toString('base64'), signature }));
     } catch (error) {
@@ -287,7 +294,7 @@ function createManager({
     onProgress({ phase: 'done' });
   }
 
-  return { loadCatalog, getStatus, install, uninstall, saveSettings, readState };
+  return { loadCatalog, getStatus, install, uninstall, saveSettings, readState, getCatalog: () => catalog };
 }
 
 module.exports = { createManager };

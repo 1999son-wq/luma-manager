@@ -63,13 +63,16 @@ async function listEntries(file) {
 }
 
 // Rejects anything that could land outside the extraction folder.
-function checkEntries(entries) {
+// allowSymlinks: only for the manager's own .app update, whose Electron
+// frameworks contain symlinks; their targets are checked after extraction.
+function checkEntries(entries, { allowSymlinks = false } = {}) {
   for (const entry of entries) {
     const name = entry.name;
-    const bad = !name || name.includes('\\') || name.includes('\0') || name.startsWith('/') || /^[A-Za-z]:/.test(name) ||
+    // ':' would address an NTFS alternate data stream or a drive on Windows.
+    const bad = !name || name.includes('\\') || name.includes('\0') || name.includes(':') || name.startsWith('/') ||
       name.replace(/\/$/, '').split('/').some((segment) => segment === '..' || segment === '');
     if (bad) throw Object.assign(new Error(`Unsafe path in package: ${name}`), { code: 'PACKAGE_INVALID' });
-    if (entry.isSymlink && !name.startsWith('__MACOSX/')) {
+    if (entry.isSymlink && !allowSymlinks && !name.startsWith('__MACOSX/')) {
       throw Object.assign(new Error(`Symbolic links are not allowed in packages: ${name}`), { code: 'PACKAGE_INVALID' });
     }
   }

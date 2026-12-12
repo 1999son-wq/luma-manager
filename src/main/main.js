@@ -15,6 +15,7 @@ const { app, BrowserWindow, ipcMain, net, shell, Menu } = require('electron');
 const { createHost } = require('../core/host');
 const { createManager } = require('../core/manager');
 const { runElevated } = require('../core/elevate');
+const selfUpdate = require('../core/selfupdate');
 const { TRUSTED_PUBLIC_KEYS } = require('../core/trust');
 const pkg = require('../../package.json');
 
@@ -73,11 +74,43 @@ ipcMain.handle('luma:status', async (_event, { refresh = false } = {}) => {
       await manager.loadCatalog();
       catalogLoadedAt = Date.now();
     }
-    return { result: { ...(await manager.getStatus()), busy } };
+    const status = await manager.getStatus();
+    return { result: { ...status, busy, managerUpdate: managerUpdateStatus() } };
   } catch (error) {
     return serializeError(error);
   }
 });
+
+// The manager's own update, with whether this copy can replace itself.
+function managerUpdateStatus() {
+  const update = selfUpdate.availableUpdate(manager.getCatalog(), app.getVersion(), host.key);
+  if (!update) return null;
+  let blocked = null;
+  if (!app.isPackaged) blocked = 'DEVELOPMENT';
+  else if (host.key === 'mac') blocked = selfUpdate.locateMacBundle(host.path, process.execPath).error || null;
+  return { ...update, blocked };
+}
+
+ipcMain.handle('luma:self-update', () => exclusive(async () => {
+  const status = managerUpdateStatus();
+  if (!status) throw Object.assign(new Error('LUMA Manager is up to date'), { code: 'NO_UPDATE' });
+  if (status.blocked) throw Object.assign(new Error('This copy cannot update itself'), { code: status.blocked });
+  const prepared = await selfUpdate.prepareUpdate({
+    host, catalog: manager.getCatalog(), currentVersion: app.getVersion(), execPath: process.execPath,
+    fetchImpl: (url, options) => net.fetch(url, options),
+    onProgress: (progress) => sendProgress('__manager__', progress),
+  });
+  sendProgress('__manager__', { phase: 'restart' });
+  if (prepared.platform === 'mac') {
+    await selfUpdate.swapMac({ host, ...prepared });
+    app.relaunch();
+  } else {
+    // NSIS: /S silent, --updated keeps settings, --force-run starts the new version.
+    require('node:child_process').spawn(prepared.file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+  }
+  setTimeout(() => app.exit(0), 300);
+  return { version: prepared.version };
+}));
 
 ipcMain.handle('luma:install', (_event, { id, aeTargets, allowUnsignedCep }) => exclusive(() =>
   manager.install(String(id), {
@@ -140,6 +173,11 @@ app.on('second-instance', () => {
 
 app.whenReady().then(() => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  // Remove the previous bundle left beside the app by a self-update.
+  if (app.isPackaged && host.key === 'mac') {
+    const located = selfUpdate.locateMacBundle(host.path, process.execPath);
+    if (located.bundle) selfUpdate.cleanupMac(host, located.bundle);
+  }
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

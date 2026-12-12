@@ -19,6 +19,7 @@ src/core/        설치 엔진 (순수 Node, Electron 없이 테스트 가능)
   download.js      다운로드 + 크기/SHA-256 확인
   zip.js           압축 해제 전 ZIP 경로 검사 (zip-slip, 심볼릭 링크 차단)
   host.js          OS별 경로, AE 감지, ditto/tar, CEP PlayerDebugMode
+  selfupdate.js    매니저 자체 업데이트 (Mac: .app 교체, Windows: 설치 파일 실행)
   elevate.js       관리자 권한 실행 (macOS osascript / Windows UAC)
   privileged.js    관리자 권한으로 실행되는 부분. 경로를 다시 검증함
 src/main/        Electron 메인 프로세스, preload
@@ -82,6 +83,29 @@ git add src/core/trust.js && git commit -m "Add catalog signing key"
    `add` 명령은 ZIP을 검사하고, 카탈로그에 적힌 구성 요소(`LUMA Color.plugin`, `LUMAColorPanel` 등)가 다 들어 있는지 확인한 뒤 크기·해시·버전을 기록합니다. Mac과 Windows 버전은 따로 올릴 수 있습니다.
 4. `catalog.json`과 `catalog.json.sig`를 커밋하고 푸시합니다. 고객이 앱을 열거나 새로고침하면 업데이트가 표시됩니다.
 
+## LUMA Manager 새 버전 올리기 (자체 업데이트)
+
+고객의 매니저는 시작할 때 카탈로그를 읽습니다. `manager.platforms`에 자기보다 새 버전이 있으면 "지금 업데이트" 버튼을 보여 줍니다. 버튼을 누르면 다음 순서로 진행합니다.
+1. 파일을 받고, 서명된 카탈로그의 SHA-256과 대조합니다.
+2. Mac: 같은 폴더에 새 `.app`을 풀고 번들 ID와 버전을 확인한 뒤, 기존 앱과 바꾸고 다시 시작합니다.
+3. Windows: 설치 파일을 조용히(`/S`) 실행하고 새 버전을 시작합니다.
+
+앱이 직접 받은 파일이라 Mac의 "그래도 열기"나 Windows SmartScreen 경고가 다시 뜨지 않습니다. Mac에서 DMG 안에서 실행 중이거나 응용 프로그램 폴더로 옮기지 않은 경우에는 앱 안에서 업데이트할 수 없습니다. 이때는 그 이유와 다운로드 링크만 보여 줍니다.
+
+1. `package.json`의 `version`을 올리고 merge합니다.
+2. Actions에서 **Run workflow**로 빌드하고, 결과물(Artifacts)을 받습니다.
+3. 결과물을 `luma-releases`의 Release에 올립니다. Mac은 `.zip`(자체 업데이트용)과 `.dmg`(처음 설치용)를, Windows는 `.exe`를 올립니다.
+4. 카탈로그에 등록하고 서명합니다.
+   ```bash
+   node tools/catalog.mjs manager --catalog ../luma-releases/catalog.json --platform mac --version 0.2.0 \
+     --file LUMA-Manager-0.2.0-mac.zip --url https://github.com/1999son-wq/luma-releases/releases/download/manager-0.2.0/LUMA-Manager-0.2.0-mac.zip
+   node tools/catalog.mjs manager --catalog ../luma-releases/catalog.json --platform win --version 0.2.0 \
+     --file LUMA-Manager-Setup-0.2.0.exe --url https://github.com/1999son-wq/luma-releases/releases/download/manager-0.2.0/LUMA-Manager-Setup-0.2.0.exe
+   node tools/catalog.mjs sign --catalog ../luma-releases/catalog.json
+   ```
+
+`add`와 `manager` 명령은 카탈로그의 `serial`을 1씩 올립니다. 앱은 이미 본 것보다 `serial`이 낮은 카탈로그를 거부합니다. 그래서 누군가 예전에 서명된 오래된 카탈로그를 다시 내보내도 고객이 구버전으로 되돌아가지 않습니다. 카탈로그를 손으로 고칠 때도 `serial`을 올린 뒤 서명하세요.
+
 새 플러그인을 추가할 때는 `catalog.json`에 항목(id, name, description, `platforms.<os>.components`)을 먼저 직접 작성합니다. 그다음 `add` 명령을 실행합니다. 형식은 `catalog/catalog.example.json`을 참고하세요.
 
 ## 개발
@@ -120,7 +144,6 @@ LUMA_CATALOG_URL=file:///path/catalog.json LUMA_ALLOW_UNSIGNED_CATALOG=1 npm sta
 ## 아직 안 된 것
 
 - **유료(Full) 버전 보호:** 지금은 카탈로그에 올린 ZIP을 누구나 받을 수 있습니다. Full 에디션을 판매하려면 라이선스 키를 확인하고 서명된 임시 URL을 내주는 다운로드 서버가 필요합니다. 현재는 Trial이나 무료 배포본을 올리는 것을 전제로 합니다.
-- **매니저 자체 자동 업데이트:** 새 버전이 나오면 배너와 다운로드 링크만 보여 줍니다. 자동 업데이트(electron-updater)는 앱 서명 후에 붙이는 것이 좋습니다.
 - **실제 Mac/Windows 검증:** 테스트는 Linux에서 가짜 Mac 폴더 구조로 했습니다. 실제 OS에서 확인해야 할 항목:
   - 관리자 권한 요청(osascript / UAC)
   - `ditto`와 `tar` 압축 해제
