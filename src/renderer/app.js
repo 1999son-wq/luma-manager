@@ -168,7 +168,11 @@
     const box = $('banners');
     box.replaceChildren();
     if (s.aeRunning) box.append(banner('warn', t().aeRunning));
-    if (s.catalogError) box.append(banner(s.catalogError.offline ? 'warn' : 'error', s.catalogError.offline ? t().offline : `${t().catalogFailed} ${errorText(s.catalogError)}`));
+    if (s.catalogError) {
+      const { offline, cached } = s.catalogError;
+      const text = offline ? t().offline : cached ? t().catalogStale : `${t().catalogFailed} ${errorText(s.catalogError)}`;
+      box.append(banner(offline || cached ? 'warn' : 'error', text));
+    }
     const update = s.managerUpdate;
     const latest = s.latestManager;
     if (update) {

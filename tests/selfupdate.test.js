@@ -84,7 +84,7 @@ test('an older catalog cannot replace a newer one', async () => {
   const root = await tempDir();
   const host = await fakeMac(root, ['2024']);
   const file = path.join(root, 'catalog.json');
-  const manager = createManager({ host, managerVersion: '0.1.0', catalogUrl: pathToFileURL(file).href, allowUnsigned: true, allowInsecureUrls: true });
+  const manager = createManager({ host, managerVersion: '0.1.0', catalogUrl: pathToFileURL(file).href, allowUnsigned: true, allowInsecureUrls: true, retryDelayMs: 0 });
   const pkg = await makePackage(root, 'p', { 'X.plugin/Contents/Info.plist': 'x' });
   const plugin = (version) => ({ id: 'x', name: 'X', version, platforms: { mac: { url: pkg.url, sha256: pkg.sha256, size: pkg.size, components: [{ type: 'ae-plugin', source: 'X.plugin' }] } } });
   await fsp.writeFile(file, JSON.stringify({ schema: 1, serial: 5, plugins: [plugin('2.0')] }));
@@ -92,7 +92,10 @@ test('an older catalog cannot replace a newer one', async () => {
   await fsp.writeFile(file, JSON.stringify({ schema: 1, serial: 4, plugins: [plugin('1.0')] }));
   await manager.loadCatalog();
   const status = await manager.getStatus();
-  assert.equal(status.catalogError.code, 'CATALOG_ROLLBACK');
+  // Refused and logged; the newest verified catalog stays in use. No banner,
+  // because this is also what a lagging CDN looks like.
+  assert.equal(status.catalogError, null);
+  assert.equal(status.catalogNotice.code, 'CATALOG_ROLLBACK');
   assert.equal(status.plugins[0].latestVersion, '2.0');
 });
 

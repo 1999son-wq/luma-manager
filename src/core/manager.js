@@ -23,10 +23,12 @@ const stamp = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\.
 function createManager({
   host, managerVersion, catalogUrl, fetchImpl = globalThis.fetch,
   allowUnsigned = false, allowInsecureUrls = false, keys, elevate, minCatalogSerial = 0,
+  catalogAttempts: CATALOG_ATTEMPTS = 3, retryDelayMs = 3000,
 }) {
   const P = host.path;
   const stateFile = P.join(host.paths.appData, 'state.json');
   let catalog = null;
+  let catalogNotice = null;
   let catalogRaw = null; // signed bytes, handed to the elevated helper to verify itself
   let catalogError = null;
 
@@ -53,23 +55,48 @@ function createManager({
     return Buffer.from(await response.arrayBuffer());
   }
 
+  // raw.githubusercontent.com caches each file for up to 5 minutes, per
+  // edge server and ignoring query strings. Right after a release it can
+  // hand out the new catalog.json with the old .sig, or the old catalog to
+  // a computer that has already seen the new one. Those answers are retried
+  // and, if they persist while the cached copy is already the newest seen,
+  // not reported as a problem.
+  const TRANSIENT = new Set(['CATALOG_SIGNATURE', 'CATALOG_ROLLBACK']);
+
+  async function fetchVerified(options, seenSerial) {
+    const bytes = await fetchBytes(catalogUrl);
+    const signature = allowUnsigned ? '' : (await fetchBytes(`${catalogUrl}.sig`)).toString('utf8');
+    const fresh = parseCatalog(bytes, signature, options);
+    // A replayed older catalog (still validly signed) must not roll
+    // customers back to an older plug-in or manager.
+    if ((fresh.serial || 0) < Math.max(seenSerial, minCatalogSerial)) throw fail('CATALOG_ROLLBACK', 'The server returned an older catalog than this computer has already seen');
+    return { fresh, bytes, signature };
+  }
+
   // Loads the catalog from the network; falls back to the last verified copy.
   async function loadCatalog() {
     const cacheFile = P.join(host.paths.appData, 'catalog-cache.json');
     const options = { allowUnsigned, allowInsecureUrls, keys };
+    const state = await readState();
+    const seenSerial = state.catalogSerial || 0;
+    catalogNotice = null;
     try {
-      const bytes = await fetchBytes(catalogUrl);
-      const signature = allowUnsigned ? '' : (await fetchBytes(`${catalogUrl}.sig`)).toString('utf8');
-      const fresh = parseCatalog(bytes, signature, options);
-      // A replayed older catalog (still validly signed) must not roll
-      // customers back to an older plug-in or manager.
-      const state = await readState();
+      let result;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          result = await fetchVerified(options, seenSerial);
+          break;
+        } catch (error) {
+          if (!TRANSIENT.has(error.code) || attempt >= CATALOG_ATTEMPTS) throw error;
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        }
+      }
+      const { fresh, bytes, signature } = result;
       const serial = fresh.serial || 0;
-      if (serial < Math.max(state.catalogSerial || 0, minCatalogSerial)) throw fail('CATALOG_ROLLBACK', 'The server returned an older catalog than this computer has already seen');
       catalog = fresh;
       catalogRaw = { catalog: bytes.toString('base64'), signature };
       catalogError = null;
-      if (serial > (state.catalogSerial || 0)) { state.catalogSerial = serial; await writeState(state); }
+      if (serial > seenSerial) { state.catalogSerial = serial; await writeState(state); }
       await fsp.mkdir(host.paths.appData, { recursive: true });
       await fsp.writeFile(cacheFile, JSON.stringify({ catalog: bytes.toString('base64'), signature }));
     } catch (error) {
@@ -80,7 +107,16 @@ function createManager({
         if ((parsed.serial || 0) < minCatalogSerial) throw new Error('Cached catalog is too old');
         catalog = parsed;
         catalogRaw = { catalog: cached.catalog, signature: cached.signature };
-        catalogError.offline = true;
+        if (error.code === 'CATALOG_ROLLBACK' && (parsed.serial || 0) >= seenSerial) {
+          // The server is only behind this computer: the cached copy is
+          // already the newest catalog. Nothing to tell the customer.
+          catalogNotice = catalogError;
+          catalogError = null;
+        } else if (TRANSIENT.has(error.code)) {
+          catalogError.cached = true;
+        } else {
+          catalogError.offline = true;
+        }
       } catch { /* nothing cached */ }
     }
     return catalog;
@@ -182,6 +218,7 @@ function createManager({
       managerVersion,
       latestManager: catalog && catalog.manager ? catalog.manager : null,
       catalogError,
+      catalogNotice,
       aeInstalls: aeInstalls.map(({ name, pluginDir }) => ({ name, pluginDir })),
       aeRunning: await host.isAfterEffectsRunning(),
       settings: state.settings,

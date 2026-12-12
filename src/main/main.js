@@ -91,11 +91,14 @@ async function exclusive(task, action = 'task', details = {}) {
 ipcMain.handle('luma:status', async (_event, { refresh = false } = {}) => {
   try {
     if (!host.key) throw Object.assign(new Error('LUMA Manager runs on macOS and Windows'), { code: 'UNSUPPORTED' });
-    if (refresh || Date.now() - catalogLoadedAt > 5 * 60 * 1000) {
+    const reload = refresh || Date.now() - catalogLoadedAt > 5 * 60 * 1000;
+    if (reload) {
       await manager.loadCatalog();
       catalogLoadedAt = Date.now();
     }
     const status = await manager.getStatus();
+    const problem = reload && (status.catalogError || status.catalogNotice);
+    if (problem) log.write('catalog', { code: problem.code, message: problem.message, shown: status.catalogError ? 'yes' : 'no' });
     return { result: { ...status, busy, managerUpdate: managerUpdateStatus() } };
   } catch (error) {
     return serializeError(error, 'status');
