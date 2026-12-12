@@ -1,7 +1,7 @@
 {
   "name": "luma-manager",
   "productName": "LUMA Manager",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Install and update LUMA plug-ins for After Effects",
   "private": true,
   "main": "src/main/main.js",
@@ -32,7 +32,8 @@
       "src/core/**"
     ],
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "mac": {
       "category": "public.app-category.graphics-design",
@@ -50,7 +51,8 @@
           ]
         }
       ],
-      "artifactName": "LUMA-Manager-${version}-mac.${ext}"
+      "artifactName": "LUMA-Manager-${version}-mac.${ext}",
+      "icon": "build/icon.png"
     },
     "win": {
       "target": [
@@ -60,7 +62,8 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "icon": "build/icon-win.png"
     },
     "nsis": {
       "oneClick": false,

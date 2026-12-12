@@ -16,8 +16,9 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); }
-main { max-width: 920px; margin: 0 auto; padding: 20px 24px 32px; }
+body { margin: 0; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+/* Only the content scrolls, so the top bar (and the window controls in it) stays put. */
+main { flex: 1; min-height: 0; overflow-y: auto; padding: 20px max(24px, calc((100% - 872px) / 2)) 32px; }
 h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
 h3 { font-size: 16px; margin: 0; }
 p { margin: 0; }
@@ -25,15 +26,19 @@ p { margin: 0; }
 .note { color: var(--muted); font-size: 12px; margin-top: 8px; }
 
 .topbar {
-  position: sticky; top: 0; z-index: 2;
+  flex: none; position: relative; z-index: 2;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 12px 24px; background: rgba(23, 24, 27, .92); backdrop-filter: blur(8px);
+  height: 52px; padding: 0 24px; background: var(--bg);
   border-bottom: 1px solid var(--line);
   -webkit-app-region: drag;
 }
 .topbar button, .topbar select { -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; letter-spacing: .02em; }
-.mark { width: 20px; height: 20px; border-radius: 6px; background: conic-gradient(from 200deg, #ff8a5b, #ffd166, #7cf2c4, #7c8cff, #c77dff, #ff8a5b); }
+.mark { height: 22px; width: auto; display: block; }
+/* Room for the window controls that now live inside the top bar. */
+html[data-platform="darwin"] .topbar { padding-left: 88px; }
+html[data-platform="win32"] .topbar, html[data-platform="linux"] .topbar { padding-right: 150px; }
+.topbar select, .topbar button { padding-top: 5px; padding-bottom: 5px; }
 .actions { display: flex; align-items: center; gap: 8px; }
 
 button, select {

@@ -3,6 +3,7 @@
   const api = window.luma;
   const STRINGS = window.LUMA_STRINGS;
   const $ = (id) => document.getElementById(id);
+  document.documentElement.dataset.platform = api.platform || '';
 
   const ui = {
     status: null,
