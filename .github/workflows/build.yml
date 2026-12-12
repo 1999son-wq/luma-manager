@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  # Rebuild the installers from the Actions tab without a new tag.
+  workflow_dispatch:
 
 jobs:
   test:
@@ -20,8 +22,9 @@ jobs:
 
   package:
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -40,6 +43,11 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          # Unset secrets arrive as empty strings; electron-builder would read an
+          # empty CSC_LINK as a certificate path and stop with "<repo> not a file".
+          for name in CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then unset "$name"; fi
+          done
           if [ "$RUNNER_OS" = macOS ]; then
             if [ -n "$CSC_LINK" ]; then npm run dist:mac
             else npm run dist:mac -- -c.mac.identity=- -c.mac.hardenedRuntime=false; fi
