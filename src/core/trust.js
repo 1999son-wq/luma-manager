@@ -9,6 +9,7 @@
 
 const TRUSTED_PUBLIC_KEYS = [
   // BEGIN TRUSTED KEYS
+  "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxqMuWWg/vUc3uss5PcML3r6JD9/4j6Hq1gFqH+VXXEs=\n-----END PUBLIC KEY-----\n",
   // END TRUSTED KEYS
 ];
 
