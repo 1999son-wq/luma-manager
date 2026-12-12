@@ -69,6 +69,18 @@ node tools/catalog.mjs keygen          # 개인키: ~/.luma-manager/catalog-sign
 git add src/core/trust.js && git commit -m "Add catalog signing key"
 ```
 
+### 서명 키 두 개
+
+매니저는 `src/core/trust.js`에 적힌 공개키 두 개 중 하나로 서명된 카탈로그를 믿습니다.
+- **평소 키:** `~/.luma-manager/catalog-signing-key.pem`. 평소 서명에 씁니다. USB에도 복사본을 둡니다.
+- **예비 키:** Mac 밖(USB)에만 둡니다. 비밀번호도 평소 키와 다릅니다.
+
+평소 키를 잃어버리면 이렇게 복구합니다.
+1. 예비 키로 서명합니다: `node tools/catalog.mjs sign --catalog ../luma-releases/catalog.json --key <USB의 예비 키>`
+2. `keygen`으로 새 평소 키를 만들고, 잃어버린 키는 `trust.js`에서 지운 매니저 업데이트를 배포합니다.
+
+예비 키는 그 키가 들어간 매니저(0.1.6 이상)를 쓰는 고객에게만 통합니다. 키가 하나도 남지 않으면 이미 설치된 매니저에는 업데이트를 보낼 수 없으니, 두 키를 모두 잃지 않게 보관하세요.
+
 ## 한 번에 올리기 (tools/release.mjs)
 
 Mac 터미널에서 이 폴더에 들어가 명령 하나만 실행하면 배포가 끝납니다. 처음 한 번만 `git pull`로 이 스크립트를 받아 두세요. 아래 "플러그인 새 버전 올리기"와 "LUMA Manager 새 버전 올리기"의 수동 절차를 이 스크립트가 대신합니다.

@@ -1,6 +1,6 @@
 'use strict';
 // Public keys allowed to sign catalog.json. Generate the key pair with
-//   node tools/catalog-keygen.mjs
+//   node tools/catalog.mjs keygen [--key FILE]
 // which keeps the private key outside this repository and adds the public
 // key below. Keep the old key listed for a while when you rotate keys.
 //
@@ -9,7 +9,12 @@
 
 const TRUSTED_PUBLIC_KEYS = [
   // BEGIN TRUSTED KEYS
+  // Everyday key, on the developer's Mac (~/.luma-manager/catalog-signing-key.pem).
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxqMuWWg/vUc3uss5PcML3r6JD9/4j6Hq1gFqH+VXXEs=\n-----END PUBLIC KEY-----\n",
+  // Backup key, kept off the Mac with its own passphrase. Use it only if the
+  // everyday key is lost: sign with --key <backup file>, then ship a manager
+  // update that lists a new everyday key.
+  "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAPezL1Glqc8VLZOjYLMpiW2xLO1i30BAolaOG3WiQhjM=\n-----END PUBLIC KEY-----\n",
   // END TRUSTED KEYS
 ];
 
