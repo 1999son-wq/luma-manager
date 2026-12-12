@@ -122,6 +122,20 @@ async function main() {
   assert.ok(fs.existsSync(path.join(root, 'Applications/Render Manager.app/Contents/Info.plist')));
   await shot('4b-app');
 
+  // Support report: copied to the clipboard, with activity and without the user folder name.
+  await page.getByRole('button', { name: '오류 정보 복사' }).click();
+  await page.locator('.toast.success', { hasText: '오류 정보를 복사했습니다' }).waitFor();
+  const report = await app.evaluate(({ clipboard }) => clipboard.readText());
+  assert.match(report, /LUMA Manager: \d+\.\d+\.\d+/);
+  assert.match(report, /Render Manager \[render-manager\]: installed/);
+  assert.match(report, /install ok id=luma-color ae=After Effects 2026,After Effects 2025/);
+  assert.doesNotMatch(report, /Last error: CEP_CONSENT_REQUIRED/);
+  assert.match(report, /install ok id=luma-color/);
+  assert.match(report, /uninstall ok id=luma-color/);
+  assert.doesNotMatch(report, /Users\/dev/);
+  if (shots) fs.writeFileSync(path.join(shots, 'report.txt'), report);
+  await shot('4c-report');
+
   await page.selectOption('#language', 'en');
   await shot('5-english');
   await app.close();
