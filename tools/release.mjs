@@ -58,8 +58,17 @@ function args(list) {
   return out;
 }
 
+// Set once ../luma-releases is on a release branch; cleared after the push.
+let pending = null;
+
 function die(message) {
   console.error(`\n중단: ${message}`);
+  if (pending) {
+    // Nothing reached GitHub yet: put ../luma-releases back on main.
+    spawnSync('git', ['checkout', '--quiet', '-f', 'main'], { cwd: pending.dir });
+    spawnSync('git', ['branch', '--quiet', '-D', pending.branch], { cwd: pending.dir });
+    console.error('luma-releases 의 catalog.json 변경은 되돌렸습니다. 다시 실행하면 됩니다.');
+  }
   process.exit(1);
 }
 
@@ -88,7 +97,8 @@ async function confirm(question) {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const answer = (await rl.question(`${question} [y/N] `)).trim().toLowerCase();
   rl.close();
-  return answer === 'y' || answer === 'yes';
+  // In Korean input mode the y key types ㅛ (and "yes" types ㅛㄷㄴ).
+  return ['y', 'yes', 'ㅛ', 'ㅛㄷㄴ'].includes(answer);
 }
 
 function notesArgs(opts) {
@@ -101,10 +111,11 @@ function prepareReleases(opts, branch) {
   if (!fs.existsSync(path.join(dir, 'catalog.json'))) die(`${dir} 에 luma-releases 저장소가 없습니다 (--releases 로 지정).`);
   gh(['auth', 'status']);
   const dirty = git(dir, ['status', '--porcelain']).out;
-  if (dirty) die(`${dir} 에 커밋하지 않은 변경이 있습니다:\n${dirty}`);
+  if (dirty) die(`${dir} 에 커밋하지 않은 변경이 있습니다:\n${dirty}\n지난 실행이 중간에 멈춘 것이면 다음으로 되돌리세요: git -C "${dir}" checkout -f main`);
   step('luma-releases 최신 상태로 맞추기');
   git(dir, ['fetch', '--quiet', 'origin', 'main']);
   git(dir, ['checkout', '--quiet', '-B', branch, 'origin/main']);
+  pending = { dir, branch };
   return dir;
 }
 
@@ -128,7 +139,7 @@ async function publishRelease({ tag, title, notes, files }) {
   }
   console.log(`\n올릴 파일 (${tag}):`);
   for (const f of files) console.log(`  ${path.basename(f)}  ${fs.statSync(f).size} bytes  sha256 ${local[path.basename(f)]}`);
-  if (!(await confirm('GitHub Release를 만들고 위 파일을 공개로 올릴까요?'))) die('사용자가 업로드를 취소했습니다. catalog.json 변경은 luma-releases 에서 git checkout main 으로 되돌리세요.');
+  if (!(await confirm('GitHub Release를 만들고 위 파일을 공개로 올릴까요? (영문 y)'))) die('업로드를 취소했습니다.');
   step(`Release ${tag} 올리기`);
   gh(['release', 'create', tag, '-R', RELEASES_REPO, '--title', title, '--notes', notes, ...files], { inherit: true });
   const uploaded = JSON.parse(gh(['api', `repos/${RELEASES_REPO}/releases/tags/${tag}`]).out).assets;
@@ -139,10 +150,12 @@ async function publishRelease({ tag, title, notes, files }) {
   console.log('업로드한 파일의 해시가 모두 일치합니다.');
 }
 
-async function fetchText(url) {
-  const response = await fetch(`${url}?nocache=${Date.now()}`, { cache: 'no-store' });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return Buffer.from(await response.arrayBuffer());
+// main's file straight from the GitHub API, without the CDN in front of
+// raw.githubusercontent.com (which can serve the old file for ~5 minutes).
+function publishedFile(name) {
+  const result = spawnSync('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${RELEASES_REPO}/contents/${name}?ref=main`], { maxBuffer: 16 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error(String(result.stderr));
+  return result.stdout;
 }
 
 // Sign, open a PR, merge on "y", then wait until the published catalog verifies.
@@ -157,10 +170,12 @@ async function signAndShip({ dir, branch, title, body }) {
   git(dir, ['add', 'catalog.json', 'catalog.json.sig']);
   git(dir, ['commit', '--quiet', '-m', title]);
   git(dir, ['push', '--quiet', '-u', 'origin', branch]);
+  pending = null;
   const pr = gh(['pr', 'create', '-R', RELEASES_REPO, '--base', 'main', '--head', branch, '--title', title, '--body', body], { cwd: dir }).out.split('\n').find((l) => l.includes('/pull/'));
   console.log(pr);
-  if (!(await confirm('merge 해서 고객에게 배포할까요?'))) {
+  if (!(await confirm('merge 해서 고객에게 배포할까요? (영문 y)'))) {
     console.log(`\nmerge 하지 않았습니다. 나중에 ${pr} 에서 merge 하면 배포됩니다.`);
+    git(dir, ['checkout', '--quiet', 'main'], { allowFail: true });
     return;
   }
   step('merge');
@@ -170,20 +185,21 @@ async function signAndShip({ dir, branch, title, body }) {
   step('배포된 카탈로그 확인');
   for (let attempt = 1; attempt <= 20; attempt++) {
     try {
-      const bytes = await fetchText(`${RAW}/catalog.json`);
-      const signature = (await fetchText(`${RAW}/catalog.json.sig`)).toString('utf8');
+      const bytes = publishedFile('catalog.json');
+      const signature = publishedFile('catalog.json.sig').toString('utf8');
       const live = JSON.parse(bytes.toString('utf8'));
       if (live.serial === serial && verifySignature(bytes, signature)) {
         validateCatalog(live);
-        console.log(`배포 완료: serial ${serial}, 서명 확인됨. 고객 매니저는 5분 안에 새 버전을 봅니다.`);
+        console.log(`배포 완료: serial ${serial}, 서명 확인됨. 고객 매니저에는 5~10분 안에 보입니다 (GitHub 캐시).`);
         git(dir, ['checkout', '--quiet', 'main'], { allowFail: true });
         git(dir, ['pull', '--quiet', '--ff-only', 'origin', 'main'], { allowFail: true });
+        git(dir, ['branch', '--quiet', '-D', branch], { allowFail: true });
         return;
       }
     } catch { /* not there yet */ }
     await new Promise((resolve) => setTimeout(resolve, 6000));
   }
-  die(`merge 는 됐지만 2분 안에 serial ${serial} 이 보이지 않습니다. ${RAW}/catalog.json 을 확인하세요.`);
+  die(`merge 는 됐지만 2분 안에 GitHub 에서 serial ${serial} 을 확인하지 못했습니다. ${RAW}/catalog.json 을 확인하세요.`);
 }
 
 async function releasePlugin(opts) {
@@ -219,7 +235,7 @@ async function releasePlugin(opts) {
   const updated = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
   updated.serial = before + 1;
   fs.writeFileSync(catalogFile, `${JSON.stringify(updated, null, 2)}\n`);
-  if (opts['dry-run']) { console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}).`); return; }
+  if (opts['dry-run']) { pending = null; console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}). 되돌리려면: git -C "${dir}" checkout -f main`); return; }
 
   await publishRelease({ tag, title: opts.title || `${name} ${version}`, notes: `${name} ${version}. Install with LUMA Manager.`, files });
   await signAndShip({
@@ -243,6 +259,7 @@ async function managerInstallers(version, work) {
   if (found.status !== 'completed') die(`빌드가 아직 끝나지 않았습니다: https://github.com/${MANAGER_REPO}/actions/runs/${found.databaseId}`);
   console.log(`빌드 ${found.databaseId} (커밋 ${found.headSha.slice(0, 7)})`);
 
+  console.log('설치 파일 내려받는 중 (약 540MB, 1~2분)...');
   const download = (name, dest) => gh(['run', 'download', String(found.databaseId), '-R', MANAGER_REPO, '-n', name, '-D', dest], { allowFail: true }).ok;
   const winDir = path.join(work, 'win');
   if (!download('luma-manager-windows-latest', winDir)) die('Windows 설치 파일이 빌드 결과에 없습니다. Actions 에서 Windows 작업을 다시 실행하세요.');
@@ -276,6 +293,7 @@ function buildMacLocally(sha, version, dir) {
 // The zip that self-update installs must hold a valid app of this version.
 function checkMacApp(zip, version, work) {
   if (process.platform !== 'darwin') { console.log('(macOS 가 아니라 Mac 앱 서명 확인은 건너뜁니다)'); return; }
+  console.log('Mac 앱 버전과 서명 검사 중 (1분 정도)...');
   const out = path.join(work, 'check');
   fs.mkdirSync(out, { recursive: true });
   run('/usr/bin/ditto', ['-x', '-k', zip, out]);
@@ -306,7 +324,7 @@ async function releaseManager(opts) {
     // The manual download link goes to this release, not "latest" (which can be a plug-in).
     updated.manager.downloadUrl = `https://github.com/${RELEASES_REPO}/releases/tag/${tag}`;
     fs.writeFileSync(catalogFile, `${JSON.stringify(updated, null, 2)}\n`);
-    if (opts['dry-run']) { console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}).`); return; }
+    if (opts['dry-run']) { pending = null; console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}). 되돌리려면: git -C "${dir}" checkout -f main`); return; }
 
     const lines = ['ko', 'en'].map((l) => opts[`notes-${l}`]).filter(Boolean).map((t) => `- ${t}`);
     const notes = [`LUMA Manager ${version}`, '', ...lines, '', `macOS: ${path.basename(dmg)} / Windows: ${path.basename(exe)}`,
