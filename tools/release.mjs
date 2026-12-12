@@ -1,0 +1,330 @@
+#!/usr/bin/env node
+// One-command releases, run on the developer's Mac.
+//
+//   node tools/release.mjs plugin --id ID --version X.Y.Z [--mac ZIP] [--win ZIP]
+//       [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT] [--title TEXT]
+//       Publish a new version of a plug-in or app that is already in the
+//       catalog (a brand-new one needs its entry first: catalog.mjs add --template).
+//
+//   node tools/release.mjs manager --version X.Y.Z [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
+//       Publish LUMA Manager X.Y.Z. Takes the installers from the GitHub Actions
+//       build of that version; if the Mac build is missing (no runner), offers
+//       to build it on this Mac instead.
+//
+// Every step stops on the first problem, and the parts that reach customers
+// wait for a "y": uploading, then merging. In between it signs the catalog,
+// which asks for the signing key passphrase in this terminal.
+//
+// Steps: update ../luma-releases from GitHub, check the packages and record
+// them in catalog.json (serial +1), create the GitHub Release (or reuse one
+// whose files match), sign, open a pull request, merge, and check that the
+// published catalog verifies.
+//
+// Options: --releases DIR (default ../luma-releases), --yes (no questions;
+// only for scripts), --dry-run (stop after updating catalog.json locally).
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import readline from 'node:readline/promises';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { verifySignature, validateCatalog } = require('../src/core/catalog.js');
+const { isValid } = require('../src/core/version.js');
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.join(here, '..');
+const RELEASES_REPO = '1999son-wq/luma-releases';
+const MANAGER_REPO = '1999son-wq/luma-manager';
+const RAW = `https://raw.githubusercontent.com/${RELEASES_REPO}/main`;
+const node = process.execPath;
+const npm = path.join(path.dirname(node), 'npm');
+// Use the gh login for git, whatever credential helper is configured.
+const GIT_AUTH = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
+
+function args(list) {
+  const out = { _: [] };
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!item.startsWith('--')) { out._.push(item); continue; }
+    const key = item.slice(2);
+    if (['yes', 'dry-run'].includes(key)) out[key] = true;
+    else { out[key] = list[i + 1]; i++; }
+  }
+  return out;
+}
+
+function die(message) {
+  console.error(`\n중단: ${message}`);
+  process.exit(1);
+}
+
+const step = (text) => console.log(`\n== ${text}`);
+const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+
+function run(command, list, { cwd = repoRoot, inherit = false, allowFail = false, env } = {}) {
+  const result = spawnSync(command, list, {
+    cwd, encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe', env: env ? { ...process.env, ...env } : process.env,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (result.error) die(`${command} 실행 실패: ${result.error.message}`);
+  if (result.status !== 0 && !allowFail) {
+    die(`${command} ${list.slice(0, 3).join(' ')} 실패\n${(result.stderr || result.stdout || '').trim()}`);
+  }
+  return { ok: result.status === 0, out: (result.stdout || '').trim(), err: (result.stderr || '').trim() };
+}
+
+const gh = (list, options) => run('gh', list, options);
+const git = (dir, list, options) => run('git', [...GIT_AUTH, ...list], { cwd: dir, ...options });
+
+let assumeYes = false;
+async function confirm(question) {
+  if (assumeYes) return true;
+  if (!process.stdin.isTTY) die('터미널에서 실행해야 합니다 (확인 질문에 답할 수 없음).');
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = (await rl.question(`${question} [y/N] `)).trim().toLowerCase();
+  rl.close();
+  return answer === 'y' || answer === 'yes';
+}
+
+function notesArgs(opts) {
+  return ['ko', 'en', 'ja'].flatMap((l) => (opts[`notes-${l}`] ? [`--notes-${l}`, opts[`notes-${l}`]] : []));
+}
+
+// ../luma-releases on a fresh branch from the published main.
+function prepareReleases(opts, branch) {
+  const dir = path.resolve(opts.releases || path.join(repoRoot, '..', 'luma-releases'));
+  if (!fs.existsSync(path.join(dir, 'catalog.json'))) die(`${dir} 에 luma-releases 저장소가 없습니다 (--releases 로 지정).`);
+  gh(['auth', 'status']);
+  const dirty = git(dir, ['status', '--porcelain']).out;
+  if (dirty) die(`${dir} 에 커밋하지 않은 변경이 있습니다:\n${dirty}`);
+  step('luma-releases 최신 상태로 맞추기');
+  git(dir, ['fetch', '--quiet', 'origin', 'main']);
+  git(dir, ['checkout', '--quiet', '-B', branch, 'origin/main']);
+  return dir;
+}
+
+function catalogTool(list) {
+  // sign asks for the passphrase in this terminal; the others are quiet.
+  if (list[0] === 'sign') { run(node, [path.join(here, 'catalog.mjs'), ...list], { inherit: true }); return; }
+  const { out } = run(node, [path.join(here, 'catalog.mjs'), ...list]);
+  for (const line of out.split('\n')) if (line && !line.startsWith('Next:')) console.log(line);
+}
+
+// Create the Release, or reuse an existing one whose files are the same.
+async function publishRelease({ tag, title, notes, files }) {
+  const existing = gh(['api', `repos/${RELEASES_REPO}/releases/tags/${tag}`], { allowFail: true });
+  const local = Object.fromEntries(files.map((f) => [path.basename(f), sha256(f)]));
+  if (existing.ok) {
+    const assets = Object.fromEntries(JSON.parse(existing.out).assets.map((a) => [a.name, (a.digest || '').replace(/^sha256:/, '')]));
+    const same = Object.entries(local).every(([name, hash]) => assets[name] === hash);
+    if (!same) die(`Release ${tag} 가 이미 있고 파일이 다릅니다. 버전을 올리거나 GitHub에서 그 Release를 지운 뒤 다시 실행하세요.`);
+    console.log(`Release ${tag} 가 이미 있고 파일이 같아서 그대로 씁니다.`);
+    return;
+  }
+  console.log(`\n올릴 파일 (${tag}):`);
+  for (const f of files) console.log(`  ${path.basename(f)}  ${fs.statSync(f).size} bytes  sha256 ${local[path.basename(f)]}`);
+  if (!(await confirm('GitHub Release를 만들고 위 파일을 공개로 올릴까요?'))) die('사용자가 업로드를 취소했습니다. catalog.json 변경은 luma-releases 에서 git checkout main 으로 되돌리세요.');
+  step(`Release ${tag} 올리기`);
+  gh(['release', 'create', tag, '-R', RELEASES_REPO, '--title', title, '--notes', notes, ...files], { inherit: true });
+  const uploaded = JSON.parse(gh(['api', `repos/${RELEASES_REPO}/releases/tags/${tag}`]).out).assets;
+  for (const [name, hash] of Object.entries(local)) {
+    const asset = uploaded.find((a) => a.name === name);
+    if (!asset || (asset.digest && asset.digest !== `sha256:${hash}`)) die(`올라간 ${name} 의 해시가 로컬 파일과 다릅니다.`);
+  }
+  console.log('업로드한 파일의 해시가 모두 일치합니다.');
+}
+
+async function fetchText(url) {
+  const response = await fetch(`${url}?nocache=${Date.now()}`, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+// Sign, open a PR, merge on "y", then wait until the published catalog verifies.
+async function signAndShip({ dir, branch, title, body }) {
+  const catalogFile = path.join(dir, 'catalog.json');
+  const serial = JSON.parse(fs.readFileSync(catalogFile, 'utf8')).serial;
+  step(`카탈로그 서명 (serial ${serial})`);
+  catalogTool(['sign', '--catalog', catalogFile]);
+  catalogTool(['verify', '--catalog', catalogFile]);
+
+  step('PR 만들기');
+  git(dir, ['add', 'catalog.json', 'catalog.json.sig']);
+  git(dir, ['commit', '--quiet', '-m', title]);
+  git(dir, ['push', '--quiet', '-u', 'origin', branch]);
+  const pr = gh(['pr', 'create', '-R', RELEASES_REPO, '--base', 'main', '--head', branch, '--title', title, '--body', body], { cwd: dir }).out.split('\n').find((l) => l.includes('/pull/'));
+  console.log(pr);
+  if (!(await confirm('merge 해서 고객에게 배포할까요?'))) {
+    console.log(`\nmerge 하지 않았습니다. 나중에 ${pr} 에서 merge 하면 배포됩니다.`);
+    return;
+  }
+  step('merge');
+  gh(['pr', 'merge', '-R', RELEASES_REPO, pr, '--squash'], { cwd: dir, inherit: true });
+  gh(['api', '-X', 'DELETE', `repos/${RELEASES_REPO}/git/refs/heads/${branch}`], { allowFail: true });
+
+  step('배포된 카탈로그 확인');
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    try {
+      const bytes = await fetchText(`${RAW}/catalog.json`);
+      const signature = (await fetchText(`${RAW}/catalog.json.sig`)).toString('utf8');
+      const live = JSON.parse(bytes.toString('utf8'));
+      if (live.serial === serial && verifySignature(bytes, signature)) {
+        validateCatalog(live);
+        console.log(`배포 완료: serial ${serial}, 서명 확인됨. 고객 매니저는 5분 안에 새 버전을 봅니다.`);
+        git(dir, ['checkout', '--quiet', 'main'], { allowFail: true });
+        git(dir, ['pull', '--quiet', '--ff-only', 'origin', 'main'], { allowFail: true });
+        return;
+      }
+    } catch { /* not there yet */ }
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+  }
+  die(`merge 는 됐지만 2분 안에 serial ${serial} 이 보이지 않습니다. ${RAW}/catalog.json 을 확인하세요.`);
+}
+
+async function releasePlugin(opts) {
+  const id = opts.id || die('--id 가 필요합니다 (예: luma-cel-smear)');
+  const version = opts.version || die('--version 이 필요합니다');
+  if (!isValid(version)) die(`버전 형식이 잘못됐습니다: ${version}`);
+  const packages = { mac: opts.mac, win: opts.win };
+  if (!packages.mac && !packages.win) die('--mac 또는 --win 패키지 ZIP 을 주세요.');
+  for (const file of Object.values(packages).filter(Boolean)) if (!fs.existsSync(file)) die(`파일이 없습니다: ${file}`);
+  const mismatched = Object.values(packages).filter((f) => f && !path.basename(f).includes(version));
+  if (mismatched.length && !(await confirm(`파일 이름에 ${version} 이 없습니다 (${mismatched.map((f) => path.basename(f)).join(', ')}). 이 파일이 맞나요?`))) die('파일을 확인하세요.');
+
+  const tag = `${id}-v${version}`;
+  const branch = `release/${tag}`;
+  const dir = prepareReleases(opts, branch);
+  const catalogFile = path.join(dir, 'catalog.json');
+  const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
+  const entry = [...catalog.plugins, ...(catalog.apps || [])].find((p) => p.id === id);
+  if (!entry) die(`${id} 가 카탈로그에 없습니다. 새 플러그인은 처음 한 번 catalog.mjs add --template 으로 항목을 만드세요.`);
+  const name = typeof entry.name === 'string' ? entry.name : id;
+
+  step(`${name} ${version} 패키지 확인과 카탈로그 기록`);
+  const files = [];
+  const before = catalog.serial || 0;
+  for (const [platform, file] of Object.entries(packages)) {
+    if (!file) continue;
+    const absolute = path.resolve(file);
+    const url = `https://github.com/${RELEASES_REPO}/releases/download/${tag}/${encodeURIComponent(path.basename(absolute))}`;
+    catalogTool(['add', '--catalog', catalogFile, '--plugin', id, '--platform', platform, '--version', version, '--zip', absolute, '--url', url, ...notesArgs(opts)]);
+    files.push(absolute);
+  }
+  // One release raises the serial once, however many platforms it carries.
+  const updated = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
+  updated.serial = before + 1;
+  fs.writeFileSync(catalogFile, `${JSON.stringify(updated, null, 2)}\n`);
+  if (opts['dry-run']) { console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}).`); return; }
+
+  await publishRelease({ tag, title: opts.title || `${name} ${version}`, notes: `${name} ${version}. Install with LUMA Manager.`, files });
+  await signAndShip({
+    dir, branch,
+    title: `Catalog serial ${updated.serial}: ${name} ${version}`,
+    body: `${name} ${version} (${Object.keys(packages).filter((p) => packages[p]).join(' + ')}), Release ${tag}. Published with tools/release.mjs.`,
+  });
+}
+
+// The installers GitHub Actions built for this version, or a local Mac build.
+async function managerInstallers(version, work) {
+  step(`GitHub Actions 에서 ${version} 빌드 찾기`);
+  const runs = JSON.parse(gh(['run', 'list', '-R', MANAGER_REPO, '--workflow', 'build.yml', '--branch', 'main', '--limit', '30', '--json', 'databaseId,headSha,status,conclusion']).out);
+  let found = null;
+  for (const item of runs) {
+    const content = gh(['api', `repos/${MANAGER_REPO}/contents/package.json?ref=${item.headSha}`, '--jq', '.content'], { allowFail: true });
+    if (!content.ok) continue;
+    if (JSON.parse(Buffer.from(content.out, 'base64').toString('utf8')).version === version) { found = item; break; }
+  }
+  if (!found) die(`main 에 버전 ${version} 빌드가 없습니다. package.json 버전을 올린 PR 을 먼저 merge 하세요.`);
+  if (found.status !== 'completed') die(`빌드가 아직 끝나지 않았습니다: https://github.com/${MANAGER_REPO}/actions/runs/${found.databaseId}`);
+  console.log(`빌드 ${found.databaseId} (커밋 ${found.headSha.slice(0, 7)})`);
+
+  const download = (name, dest) => gh(['run', 'download', String(found.databaseId), '-R', MANAGER_REPO, '-n', name, '-D', dest], { allowFail: true }).ok;
+  const winDir = path.join(work, 'win');
+  if (!download('luma-manager-windows-latest', winDir)) die('Windows 설치 파일이 빌드 결과에 없습니다. Actions 에서 Windows 작업을 다시 실행하세요.');
+  const exe = path.join(winDir, `LUMA-Manager-Setup-${version}.exe`);
+  if (!fs.existsSync(exe)) die(`${path.basename(exe)} 가 없습니다.`);
+
+  const macDir = path.join(work, 'mac');
+  let dmg = path.join(macDir, `LUMA-Manager-${version}-mac.dmg`);
+  let zip = path.join(macDir, `LUMA-Manager-${version}-mac.zip`);
+  if (!download('luma-manager-macos-latest', macDir) || !fs.existsSync(zip) || !fs.existsSync(dmg)) {
+    console.log('GitHub 에 Mac 빌드가 없습니다 (Mac 서버를 못 받으면 생깁니다).');
+    if (!(await confirm('이 Mac 에서 직접 빌드할까요? (5분 정도)'))) die('Mac 설치 파일이 없어 중단합니다.');
+    ({ dmg, zip } = buildMacLocally(found.headSha, version, path.join(work, 'build')));
+  }
+  checkMacApp(zip, version, work);
+  return { dmg, zip, exe };
+}
+
+function buildMacLocally(sha, version, dir) {
+  if (process.platform !== 'darwin') die('Mac 빌드는 macOS 에서만 됩니다.');
+  step(`Mac 빌드 (${sha.slice(0, 7)})`);
+  git(path.dirname(dir), ['clone', '--quiet', `https://github.com/${MANAGER_REPO}.git`, dir]);
+  git(dir, ['checkout', '--quiet', sha]);
+  const env = { PATH: `${path.dirname(node)}:${process.env.PATH}`, CSC_IDENTITY_AUTO_DISCOVERY: 'false', CSC_LINK: '', CSC_KEY_PASSWORD: '' };
+  run(npm, ['ci', '--no-audit', '--no-fund'], { cwd: dir, env });
+  // Unsigned release: ad-hoc signature, as in the GitHub workflow.
+  run(npm, ['run', 'dist:mac', '--', '-c.mac.identity=-', '-c.mac.hardenedRuntime=false'], { cwd: dir, env, inherit: true });
+  return { dmg: path.join(dir, 'dist', `LUMA-Manager-${version}-mac.dmg`), zip: path.join(dir, 'dist', `LUMA-Manager-${version}-mac.zip`) };
+}
+
+// The zip that self-update installs must hold a valid app of this version.
+function checkMacApp(zip, version, work) {
+  if (process.platform !== 'darwin') { console.log('(macOS 가 아니라 Mac 앱 서명 확인은 건너뜁니다)'); return; }
+  const out = path.join(work, 'check');
+  fs.mkdirSync(out, { recursive: true });
+  run('/usr/bin/ditto', ['-x', '-k', zip, out]);
+  const app = path.join(out, 'LUMA Manager.app');
+  const found = run('/usr/libexec/PlistBuddy', ['-c', 'Print CFBundleShortVersionString', path.join(app, 'Contents', 'Info.plist')]).out;
+  if (found !== version) die(`Mac 앱 버전이 ${found} 입니다 (기대: ${version}).`);
+  run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
+  console.log(`Mac 앱 확인: 버전 ${found}, 서명 정상, ${run('/usr/bin/lipo', ['-archs', path.join(app, 'Contents', 'MacOS', 'LUMA Manager')]).out}`);
+}
+
+async function releaseManager(opts) {
+  const version = opts.version || die('--version 이 필요합니다');
+  if (!isValid(version)) die(`버전 형식이 잘못됐습니다: ${version}`);
+  const tag = `manager-v${version}`;
+  const branch = `release/${tag}`;
+  const dir = prepareReleases(opts, branch);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'luma-release-'));
+  try {
+    const { dmg, zip, exe } = await managerInstallers(version, work);
+    step('카탈로그에 매니저 기록');
+    const catalogFile = path.join(dir, 'catalog.json');
+    const before = JSON.parse(fs.readFileSync(catalogFile, 'utf8')).serial || 0;
+    const base = `https://github.com/${RELEASES_REPO}/releases/download/${tag}/`;
+    catalogTool(['manager', '--catalog', catalogFile, '--platform', 'mac', '--version', version, '--file', zip, '--url', base + path.basename(zip), ...notesArgs(opts)]);
+    catalogTool(['manager', '--catalog', catalogFile, '--platform', 'win', '--version', version, '--file', exe, '--url', base + path.basename(exe), ...notesArgs(opts)]);
+    const updated = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
+    updated.serial = before + 1;
+    // The manual download link goes to this release, not "latest" (which can be a plug-in).
+    updated.manager.downloadUrl = `https://github.com/${RELEASES_REPO}/releases/tag/${tag}`;
+    fs.writeFileSync(catalogFile, `${JSON.stringify(updated, null, 2)}\n`);
+    if (opts['dry-run']) { console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}).`); return; }
+
+    const lines = ['ko', 'en'].map((l) => opts[`notes-${l}`]).filter(Boolean).map((t) => `- ${t}`);
+    const notes = [`LUMA Manager ${version}`, '', ...lines, '', `macOS: ${path.basename(dmg)} / Windows: ${path.basename(exe)}`,
+      `설치 안내: https://github.com/${RELEASES_REPO}/blob/main/INSTALL.md`].join('\n');
+    await publishRelease({ tag, title: `LUMA Manager ${version}`, notes, files: [dmg, zip, exe] });
+    await signAndShip({
+      dir, branch,
+      title: `Catalog serial ${updated.serial}: LUMA Manager ${version}`,
+      body: `Points manager self-update to ${version} (Release ${tag}). Published with tools/release.mjs.`,
+    });
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+const opts = args(process.argv.slice(2));
+assumeYes = opts.yes === true;
+const commands = { plugin: releasePlugin, manager: releaseManager };
+const command = commands[opts._[0]];
+if (!command) die('사용법: node tools/release.mjs plugin|manager [옵션]  (파일 맨 위 설명 참고)');
+await command(opts);
