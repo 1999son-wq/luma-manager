@@ -11,11 +11,13 @@ if (requestFlag !== -1) {
   return;
 }
 
-const { app, BrowserWindow, ipcMain, net, shell, Menu } = require('electron');
+const os = require('node:os');
+const { app, BrowserWindow, ipcMain, net, shell, Menu, clipboard } = require('electron');
 const { createHost } = require('../core/host');
 const { createManager } = require('../core/manager');
 const { runElevated } = require('../core/elevate');
 const selfUpdate = require('../core/selfupdate');
+const diagnostics = require('../core/diagnostics');
 const { TRUSTED_PUBLIC_KEYS } = require('../core/trust');
 const pkg = require('../../package.json');
 
@@ -35,6 +37,8 @@ const host = !app.isPackaged && process.env.LUMA_FAKE_ROOT
 let window = null;
 let busy = false;
 let catalogLoadedAt = 0;
+let lastError = null;
+const log = diagnostics.createLog(path.join(host.paths.appData, 'Logs', 'manager.log'));
 
 const manager = createManager({
   host,
@@ -57,15 +61,31 @@ function sendProgress(id, progress) {
   if (window && !window.isDestroyed()) window.webContents.send('luma:progress', { id, ...progress });
 }
 
-function serializeError(error) {
+// Answers the app expects as part of a normal flow, not failures.
+const NOT_FAILURES = new Set(['CEP_CONSENT_REQUIRED', 'NO_UPDATE']);
+
+function serializeError(error, action) {
+  if (NOT_FAILURES.has(error.code)) {
+    log.write('note', { action, code: error.code });
+  } else {
+    lastError = { code: error.code || 'ERROR', message: error.message };
+    log.write('error', { action, ...diagnostics.errorDetails(error) });
+  }
   return { error: { code: error.code || 'ERROR', message: error.message, cepVersions: error.cepVersions, rollbackProblems: error.rollbackProblems } };
 }
 
 // Only one install/uninstall at a time.
-async function exclusive(task) {
-  if (busy) return serializeError(Object.assign(new Error('Another operation is running'), { code: 'BUSY' }));
+async function exclusive(task, action = 'task', details = {}) {
+  if (busy) return serializeError(Object.assign(new Error('Another operation is running'), { code: 'BUSY' }), action);
   busy = true;
-  try { return { result: await task() }; } catch (error) { return serializeError(error); } finally { busy = false; }
+  log.write(`${action} start`, details);
+  try {
+    const result = await task();
+    log.write(`${action} ok`, details);
+    return { result };
+  } catch (error) {
+    return serializeError(error, `${action} ${details.id || ''}`.trim());
+  } finally { busy = false; }
 }
 
 ipcMain.handle('luma:status', async (_event, { refresh = false } = {}) => {
@@ -78,7 +98,7 @@ ipcMain.handle('luma:status', async (_event, { refresh = false } = {}) => {
     const status = await manager.getStatus();
     return { result: { ...status, busy, managerUpdate: managerUpdateStatus() } };
   } catch (error) {
-    return serializeError(error);
+    return serializeError(error, 'status');
   }
 });
 
@@ -115,19 +135,20 @@ ipcMain.handle('luma:self-update', () => exclusive(async () => {
     const launched = await host.exec(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')]);
     if (launched.code !== 0) throw Object.assign(new Error('The update was cancelled'), { code: 'USER_CANCELLED' });
   }
+  log.write('self-update restart', { to: prepared.version });
   setTimeout(() => app.exit(0), 300);
   return { version: prepared.version };
-}));
+}, 'self-update', { from: app.getVersion() }));
 
 ipcMain.handle('luma:install', (_event, { id, aeTargets, allowUnsignedCep }) => exclusive(() =>
   manager.install(String(id), {
     aeTargets: Array.isArray(aeTargets) ? aeTargets.map(String) : undefined,
     allowUnsignedCep: allowUnsignedCep === true,
     onProgress: (progress) => sendProgress(id, progress),
-  })));
+  }), 'install', { id: String(id), ae: Array.isArray(aeTargets) ? aeTargets.map(diagnostics.aeLabel).join(',') : undefined }));
 
 ipcMain.handle('luma:uninstall', (_event, { id }) => exclusive(() =>
-  manager.uninstall(String(id), { onProgress: (progress) => sendProgress(id, progress) })));
+  manager.uninstall(String(id), { onProgress: (progress) => sendProgress(id, progress) }), 'uninstall', { id: String(id) }));
 
 // Opens an installed standalone app (only a path the manager installed).
 ipcMain.handle('luma:launch', async (_event, { id }) => {
@@ -137,8 +158,30 @@ ipcMain.handle('luma:launch', async (_event, { id }) => {
     if (problem) throw Object.assign(new Error(problem), { code: 'LAUNCH_FAILED' });
     return { result: true };
   } catch (error) {
-    return serializeError(error);
+    return serializeError(error, `launch ${id}`);
   }
+});
+
+// Puts a support report on the clipboard. Nothing is sent anywhere.
+ipcMain.handle('luma:report', async (_event, { locale } = {}) => {
+  let status = null;
+  let statusError = null;
+  try {
+    status = await manager.getStatus();
+    const catalog = manager.getCatalog();
+    status.catalogSerial = catalog ? catalog.serial : undefined;
+  } catch (error) {
+    statusError = { code: error.code, message: error.message };
+  }
+  const text = diagnostics.buildReport({
+    app: { version: app.getVersion(), electron: process.versions.electron, packaged: app.isPackaged, locale: typeof locale === 'string' ? locale.slice(0, 8) : app.getLocale() },
+    os: { platform: process.platform, release: os.release(), arch: process.arch, version: typeof os.version === 'function' ? os.version() : '' },
+    status, statusError, lastError,
+    logLines: await log.tail(),
+    redactWith: { home: os.homedir(), user: os.userInfo().username },
+  });
+  clipboard.writeText(text);
+  return { result: { length: text.length } };
 });
 
 ipcMain.handle('luma:settings', async (_event, settings) => {
@@ -204,6 +247,7 @@ app.whenReady().then(() => {
     const located = selfUpdate.locateMacBundle(host.path, process.execPath);
     if (located.bundle) selfUpdate.cleanupMac(host, located.bundle);
   }
+  log.write('start', { version: app.getVersion(), os: `${process.platform} ${os.release()} ${process.arch}` });
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

@@ -40,9 +40,16 @@
     const box = $('toast');
     box.textContent = message;
     box.className = `toast ${kind}`;
+    // Errors offer the support report right where the customer sees them.
+    if (kind === 'error') box.append(el('button', { class: 'link toast-action', type: 'button', onclick: copyReport }, t().copyReport));
     box.hidden = false;
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { box.hidden = true; }, kind === 'error' ? 9000 : 5000);
+    toast.timer = setTimeout(() => { box.hidden = true; }, kind === 'error' ? 15000 : 5000);
+  }
+
+  async function copyReport() {
+    const response = await api.copyReport(ui.language);
+    toast(response && response.result ? t().reportCopied : t().reportFailed, response && response.result ? 'success' : 'info');
   }
 
   function errorText(error) {
@@ -290,6 +297,7 @@
     $('targets-title').textContent = t().aeTargets;
     $('targets-note').textContent = t().targetsNote;
     $('open-backups').textContent = t().openBackups;
+    $('copy-report').textContent = t().copyReport;
     $('version').textContent = `LUMA Manager ${s.managerVersion}`;
     const updates = s.plugins.filter((p) => p.status === 'update-available').length;
     const updateAllButton = $('update-all');
@@ -312,6 +320,7 @@
   $('refresh').addEventListener('click', () => load(true));
   $('update-all').addEventListener('click', updateAll);
   $('open-backups').addEventListener('click', () => api.revealBackups());
+  $('copy-report').addEventListener('click', copyReport);
   $('language').addEventListener('change', async (event) => {
     ui.language = event.target.value;
     await api.saveSettings({ language: ui.language });

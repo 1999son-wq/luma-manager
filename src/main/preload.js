@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('luma', {
   saveSettings: (settings) => ipcRenderer.invoke('luma:settings', settings),
   open: (url) => ipcRenderer.invoke('luma:open', { url }),
   revealBackups: () => ipcRenderer.invoke('luma:reveal-backups'),
+  copyReport: (locale) => ipcRenderer.invoke('luma:report', { locale }),
   onProgress: (callback) => {
     const listener = (_event, progress) => callback(progress);
     ipcRenderer.on('luma:progress', listener);

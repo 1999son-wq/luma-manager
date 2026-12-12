@@ -27,6 +27,7 @@ window.LUMA_STRINGS = {
     allow: '허용하고 설치', cancel: '취소',
     uninstallTitle: '{name} 삭제', uninstallBody: '설치된 파일을 백업 폴더로 옮깁니다. 프로젝트 파일은 변경되지 않습니다.', confirmUninstall: '삭제',
     openBackups: '백업 폴더 열기', language: '언어',
+    copyReport: '오류 정보 복사', reportCopied: '오류 정보를 복사했습니다. 메일이나 메시지에 붙여 넣어 보내 주세요. 사용자 이름은 지워져 있습니다.', reportFailed: '오류 정보를 복사하지 못했습니다.',
     updateNow: '지금 업데이트', selfUpdateTitle: 'LUMA Manager {v}(으)로 업데이트', selfUpdateBody: '새 버전을 받아 확인한 뒤 앱을 교체하고 다시 시작합니다. 설치된 플러그인과 설정은 그대로 유지됩니다.',
     moveToApplications: '응용 프로그램 폴더로 옮긴 뒤 실행하면 앱 안에서 업데이트할 수 있습니다.',
     errors: {
@@ -66,6 +67,7 @@ window.LUMA_STRINGS = {
     allow: 'Allow and install', cancel: 'Cancel',
     uninstallTitle: 'Uninstall {name}', uninstallBody: 'Installed files are moved to the backup folder. Your projects are not changed.', confirmUninstall: 'Uninstall',
     openBackups: 'Open backup folder', language: 'Language',
+    copyReport: 'Copy error info', reportCopied: 'Error info copied. Paste it into an email or message to send it. Your user name has been removed.', reportFailed: 'Could not copy the error info.',
     updateNow: 'Update now', selfUpdateTitle: 'Update LUMA Manager to {v}', selfUpdateBody: 'The new version is downloaded and verified, then the app is replaced and restarts. Installed plug-ins and settings are kept.',
     moveToApplications: 'Move LUMA Manager to the Applications folder to update it from inside the app.',
     errors: {
@@ -105,6 +107,7 @@ window.LUMA_STRINGS = {
     allow: '許可してインストール', cancel: 'キャンセル',
     uninstallTitle: '{name} を削除', uninstallBody: 'インストール済みファイルをバックアップフォルダーへ移動します。プロジェクトは変更されません。', confirmUninstall: '削除',
     openBackups: 'バックアップフォルダーを開く', language: '言語',
+    copyReport: 'エラー情報をコピー', reportCopied: 'エラー情報をコピーしました。メールやメッセージに貼り付けて送ってください。ユーザー名は削除されています。', reportFailed: 'エラー情報をコピーできませんでした。',
     updateNow: '今すぐアップデート', selfUpdateTitle: 'LUMA Manager を {v} にアップデート', selfUpdateBody: '新しいバージョンをダウンロードして検証した後、アプリを置き換えて再起動します。インストール済みのプラグインと設定はそのまま残ります。',
     moveToApplications: 'アプリケーションフォルダーに移動して起動すると、アプリ内でアップデートできます。',
     errors: {
