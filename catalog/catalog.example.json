@@ -153,5 +153,53 @@
         }
       }
     }
+  ],
+  "apps": [
+    {
+      "id": "render-manager",
+      "name": "Render Manager",
+      "description": {
+        "ko": "Blender·Unreal Engine 5 렌더 대기열 관리 프로그램 (별도 앱).",
+        "en": "Render queue manager for Blender and Unreal Engine 5 (standalone app).",
+        "ja": "Blender・Unreal Engine 5 のレンダーキュー管理アプリ（単体アプリ）。"
+      },
+      "version": "1.6.1",
+      "platforms": {
+        "mac": {
+          "url": "https://github.com/1999son-wq/luma-releases/releases/download/render-manager-v1.6.1/RenderManager-mac-1.6.1.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "root": "RenderManager-mac-1.6.1",
+          "components": [
+            {
+              "type": "app",
+              "source": "Render Manager.app",
+              "versionProbe": {
+                "file": "Contents/Info.plist",
+                "pattern": "CFBundleShortVersionString</key>\\s*<string>([^<]+)"
+              }
+            }
+          ]
+        },
+        "win": {
+          "url": "https://github.com/1999son-wq/luma-releases/releases/download/render-manager-v1.6.1/RenderManager-win-1.6.1.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "root": "RenderManager-win-1.6.1",
+          "components": [
+            {
+              "type": "app",
+              "source": "Render Manager",
+              "exe": "Render Manager.exe",
+              "shortcut": true,
+              "versionProbe": {
+                "file": "resources/app/package.json",
+                "pattern": "\"version\":\\s*\"([^\"]+)\""
+              }
+            }
+          ]
+        }
+      }
+    }
   ]
 }

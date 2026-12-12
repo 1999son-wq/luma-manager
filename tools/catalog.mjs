@@ -116,25 +116,31 @@ async function add(opts) {
   if (!['mac', 'win'].includes(platform)) die('--platform must be mac or win');
   if (!isValid(version)) die(`invalid version ${version}`);
   const catalog = readJson(catalogFile);
-  let plugin = catalog.plugins.find((p) => p.id === id);
+  // Standalone software (component type "app") lives in catalog.apps, which
+  // LUMA Manager 0.1.1 and older skip instead of rejecting the catalog.
+  const isApp = (entry) => Object.values(entry.platforms || {}).some((b) => (b.components || []).some((c) => c.type === 'app'));
+  let plugin = [...catalog.plugins, ...(catalog.apps || [])].find((p) => p.id === id);
   // First release of a plug-in or platform: take name, description and
   // components from the template (catalog/catalog.example.json by default).
   const template = () => {
     const file = opts.template || path.join(here, '..', 'catalog', 'catalog.example.json');
-    const entry = readJson(file).plugins.find((p) => p.id === id) || die(`${id} is not in the catalog or in ${file}. Add its entry (name, components) first.`);
+    const source = readJson(file);
+    const entry = [...(source.plugins || []), ...(source.apps || [])].find((p) => p.id === id) || die(`${id} is not in the catalog or in ${file}. Add its entry (name, components) first.`);
     if (!entry.platforms[platform]) die(`${id} has no ${platform} entry in ${file}.`);
     return structuredClone(entry);
   };
   if (!plugin) {
     plugin = template();
     plugin.platforms = { [platform]: plugin.platforms[platform] };
-    catalog.plugins.push(plugin);
+    if (isApp(plugin)) (catalog.apps ||= []).push(plugin);
+    else catalog.plugins.push(plugin);
     console.log(`Added ${id} to the catalog from the template.`);
   }
   if (!plugin.platforms[platform]) plugin.platforms[platform] = template().platforms[platform];
   const build = plugin.platforms[platform];
 
-  const entries = checkEntries(await listEntries(zip)).filter((e) => !e.name.startsWith('__MACOSX/'));
+  const allowSymlinks = build.components.some((c) => c.type === 'app');
+  const entries = checkEntries(await listEntries(zip), { allowSymlinks }).filter((e) => !e.name.startsWith('__MACOSX/'));
   const tops = new Set(entries.map((e) => e.name.split('/')[0]));
   const single = tops.size === 1 && entries.some((e) => e.name.includes('/')) ? [...tops][0] : null;
   const root = opts.root !== undefined ? (opts.root || undefined) : single && !build.components.some((c) => c.source.split('/')[0] === single) ? single : undefined;

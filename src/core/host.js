@@ -35,9 +35,11 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
       aePreferences: at(home, 'Library/Preferences/Adobe/After Effects'),
       userFilesBase: at(home, 'Library/Application Support'),
       applications: sys('/Applications'),
+      userApplications: at(home, 'Applications'),
     };
   } else if (key === 'win') {
     const appData = env.APPDATA || P.join(home, 'AppData', 'Roaming');
+    const localAppData = env.LOCALAPPDATA || P.join(home, 'AppData', 'Local');
     paths = {
       appData: at(appData, 'LUMA Manager'),
       systemData: at(env.ProgramData || 'C:\\ProgramData', 'LUMA Manager'),
@@ -46,6 +48,9 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
       userFilesBase: at(appData),
       applications: at(env.ProgramFiles || 'C:\\Program Files', 'Adobe'),
       systemRoot: env.SystemRoot || 'C:\\Windows',
+      // Standalone apps go where per-user installers (Electron's among them) put them.
+      userPrograms: at(localAppData, 'Programs'),
+      startMenu: at(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
     };
   } else {
     paths = null;
@@ -97,6 +102,31 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
       return /AfterFX\.exe/i.test(result.stdout);
     }
     return false;
+  }
+
+  // Whether a standalone app installed at `dest` is running.
+  async function isAppRunning(dest, exe) {
+    if (key === 'mac') {
+      const pattern = `${dest}/Contents/MacOS/`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return (await exec('/usr/bin/pgrep', ['-f', pattern])).code === 0;
+    }
+    if (key === 'win' && exe) {
+      const result = await exec(P.join(paths.systemRoot, 'System32', 'tasklist.exe'), ['/FI', `IMAGENAME eq ${exe}`, '/NH', '/FO', 'CSV']);
+      return result.stdout.toLowerCase().includes(`"${exe.toLowerCase()}"`);
+    }
+    return false;
+  }
+
+  // Windows Start Menu shortcut (.lnk) to `target`.
+  async function createShortcut(link, target) {
+    if (key !== 'win' || root) return false;
+    const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+    const script = `$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${quote(link)}); $s.TargetPath = ${quote(target)}; ` +
+      `$s.WorkingDirectory = ${quote(P.dirname(target))}; $s.Save()`;
+    await fsp.mkdir(P.dirname(link), { recursive: true });
+    const powershell = P.join(paths.systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const result = await exec(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')]);
+    return result.code === 0;
   }
 
   // Copy a file or folder. On macOS `ditto` keeps resource forks and extended
@@ -156,7 +186,7 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
 
   return {
     platform, key, path: P, paths, root, exec,
-    findAfterEffects, findScriptPanelDirs, isAfterEffectsRunning,
+    findAfterEffects, findScriptPanelDirs, isAfterEffectsRunning, isAppRunning, createShortcut,
     copyTree, extractZip, getCepDebugMode, setCepDebugMode, canWrite,
   };
 }

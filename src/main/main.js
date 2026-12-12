@@ -129,6 +129,18 @@ ipcMain.handle('luma:install', (_event, { id, aeTargets, allowUnsignedCep }) => 
 ipcMain.handle('luma:uninstall', (_event, { id }) => exclusive(() =>
   manager.uninstall(String(id), { onProgress: (progress) => sendProgress(id, progress) })));
 
+// Opens an installed standalone app (only a path the manager installed).
+ipcMain.handle('luma:launch', async (_event, { id }) => {
+  try {
+    const target = await manager.appLaunchPath(String(id));
+    const problem = await shell.openPath(target);
+    if (problem) throw Object.assign(new Error(problem), { code: 'LAUNCH_FAILED' });
+    return { result: true };
+  } catch (error) {
+    return serializeError(error);
+  }
+});
+
 ipcMain.handle('luma:settings', async (_event, settings) => {
   const allowed = {};
   if (settings && typeof settings.language === 'string') allowed.language = settings.language.slice(0, 8);

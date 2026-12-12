@@ -82,7 +82,12 @@ test('catalog validation rejects unsafe entries', () => {
   validateCatalog(catalog(build));
   assert.throws(() => validateCatalog(catalog({ ...build, url: 'http://x/y.zip' })), /https/);
   assert.throws(() => validateCatalog(catalog({ ...build, components: [{ type: 'ae-plugin', source: '../x' }] })), /safe/);
-  assert.throws(() => validateCatalog(catalog({ ...build, components: [{ type: 'shell', source: 'x' }] })), /unknown component/);
+  // A type from a newer manager marks only that build unsupported.
+  assert.equal(validateCatalog(catalog({ ...build, components: [{ type: 'shell', source: 'x' }] })).plugins[0].platforms.mac.unsupported, true);
+  assert.throws(() => validateCatalog(catalog({ ...build, components: [{ type: 'shell', source: '../x' }] })), /safe/);
+  assert.throws(() => validateCatalog(catalog({ ...build, components: [{ type: 'app', source: 'Render Manager' }] })), /\.app/);
+  assert.throws(() => validateCatalog({ schema: 1, plugins: [], apps: [{ id: 'x', name: 'X', version: '1.0', platforms: { win: { ...build, components: [{ type: 'app', source: 'X' }] } } }] }), /exe/);
+  assert.throws(() => validateCatalog({ schema: 1, plugins: [{ id: 'x', name: 'X', version: '1.0', platforms: { mac: build } }], apps: [{ id: 'x', name: 'X', version: '1.0', platforms: { mac: build } }] }), /duplicate/);
   assert.throws(() => validateCatalog(catalog(build, 'Bad Id')), /invalid id/);
   assert.throws(() => validateCatalog(catalog({ ...build, components: [{ type: 'user-files', source: 'x', dest: '/usr/bin/x' }] })), /dest/);
 });
@@ -324,6 +329,133 @@ test('Windows paths', () => {
   assert.equal(host.key, 'win');
   assert.ok(host.paths.cepExtensions.replace(/\\/g, '/').endsWith('AppData/Roaming/Adobe/CEP/extensions'));
   assert.ok(host.paths.applications.replace(/\\/g, '/').endsWith('Program Files/Adobe'));
+  assert.ok(host.paths.userPrograms.replace(/\\/g, '/').endsWith('AppData/Local/Programs'));
+  assert.ok(host.paths.startMenu.replace(/\\/g, '/').endsWith('Roaming/Microsoft/Windows/Start Menu/Programs'));
+});
+
+// ---------- standalone apps (Render Manager) ----------
+
+async function appPackage(dir, name, version, { links = {} } = {}) {
+  const source = path.join(dir, `${name}-src`);
+  await writeFiles(source, {
+    [`RM-${version}/Render Manager.app/Contents/Info.plist`]: plist(version),
+    [`RM-${version}/Render Manager.app/Contents/Frameworks/E.framework/Versions/A/E`]: 'bin',
+  });
+  fs.symlinkSync('A', path.join(source, `RM-${version}/Render Manager.app/Contents/Frameworks/E.framework/Versions/Current`));
+  for (const [at, target] of Object.entries(links)) fs.symlinkSync(target, path.join(source, at));
+  const zip = path.join(dir, `${name}.zip`);
+  execFileSync('zip', ['-qry', zip, '.'], { cwd: source });
+  const bytes = fs.readFileSync(zip);
+  const { createHash } = require('node:crypto');
+  return { url: pathToFileURL(zip).href, sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length };
+}
+
+function renderManagerApp(pkg, version) {
+  return {
+    id: 'render-manager', name: 'Render Manager', version,
+    platforms: {
+      mac: {
+        url: pkg.url, sha256: pkg.sha256, size: pkg.size, root: `RM-${version}`,
+        components: [{ type: 'app', source: 'Render Manager.app', versionProbe: { file: 'Contents/Info.plist', pattern: 'CFBundleShortVersionString</key>\\s*<string>([^<]+)' } }],
+      },
+    },
+  };
+}
+
+async function writeFullCatalog(dir, catalog) {
+  const file = path.join(dir, 'catalog.json');
+  await fsp.writeFile(file, JSON.stringify({ schema: 1, ...catalog }));
+  return pathToFileURL(file).href;
+}
+
+test('standalone apps install into Applications, keep their links and ignore After Effects', async () => {
+  const root = await tempDir();
+  const appPath = path.join(root, 'Applications/Render Manager.app');
+  // An older copy installed by hand is detected and replaced (kept as a backup).
+  await writeFiles(appPath, { 'Contents/Info.plist': plist('1.2.0') });
+  const pkg = await appPackage(root, 'rm', '1.6.1');
+  const catalogUrl = await writeFullCatalog(root, { plugins: [], apps: [renderManagerApp(pkg, '1.6.1')] });
+
+  // After Effects running does not block an app; the app itself running does.
+  const busy = newManager(await fakeMac(root, ['2024'], { running: true }), catalogUrl);
+  await busy.loadCatalog();
+  await assert.rejects(busy.install('render-manager'), { code: 'APP_RUNNING' });
+
+  const host = await fakeMac(root, ['2024']);
+  const manager = newManager(host, catalogUrl);
+  await manager.loadCatalog();
+  let [entry] = (await manager.getStatus()).plugins;
+  assert.equal(entry.status, 'external');
+  assert.equal(entry.externalVersion, '1.2.0');
+  assert.equal(entry.isApp, true);
+  assert.equal(entry.touchesAe, false);
+
+  await manager.install('render-manager');
+  assert.match(fs.readFileSync(path.join(appPath, 'Contents/Info.plist'), 'utf8'), /1\.6\.1/);
+  assert.equal(fs.readlinkSync(path.join(appPath, 'Contents/Frameworks/E.framework/Versions/Current')), 'A');
+  assert.ok(!fs.readdirSync(path.join(root, 'Applications')).some((n) => n.startsWith('.luma-stage')));
+  [entry] = (await manager.getStatus()).plugins;
+  assert.equal(entry.status, 'installed');
+  assert.equal(await manager.appLaunchPath('render-manager'), appPath);
+  const state = await manager.readState();
+  assert.equal(state.plugins['render-manager'].components[0].admin, false);
+
+  await assert.rejects(busy.install('render-manager'), { code: 'APP_RUNNING' });
+  await assert.rejects(busy.uninstall('render-manager'), { code: 'APP_RUNNING' });
+
+  await manager.uninstall('render-manager');
+  assert.ok(!fs.existsSync(appPath));
+});
+
+const EXTRACT_WITH_LINKS = `
+import os, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+for i in z.infolist():
+    out = os.path.join(sys.argv[2], i.filename)
+    if i.is_dir():
+        os.makedirs(out, exist_ok=True)
+    elif (i.external_attr >> 16) & 0o170000 == 0o120000:
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        os.symlink(z.read(i).decode(), out)
+    else:
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        open(out, 'wb').write(z.read(i))
+`;
+
+test('app packages may not carry links that leave the app', async () => {
+  const root = await tempDir();
+  const escape = await appPackage(root, 'escape', '1.6.1', { links: { 'RM-1.6.1/Render Manager.app/Contents/evil': '../../../../../etc' } });
+  const outside = await appPackage(root, 'outside', '1.6.1', { links: { 'RM-1.6.1/loose': 'Render Manager.app' } });
+  for (const pkg of [escape, outside]) {
+    const host = await fakeMac(root, ['2024']);
+    // Extract links exactly as stored, as ditto does (some unzip builds
+    // defuse outward links, which would hide what this test checks).
+    host.extractZip = async (zip, dest) => execFileSync('python3', ['-I', '-c', EXTRACT_WITH_LINKS, zip, dest]);
+    const manager = newManager(host, await writeFullCatalog(root, { plugins: [], apps: [renderManagerApp(pkg, '1.6.1')] }));
+    await manager.loadCatalog();
+    await assert.rejects(manager.install('render-manager'), { code: 'PACKAGE_INVALID' });
+    assert.ok(!fs.existsSync(path.join(root, 'Applications/Render Manager.app')));
+  }
+  // Plug-in packages still reject every link.
+  const host = await fakeMac(root, ['2024']);
+  const plugin = renderManagerApp(escape, '1.6.1');
+  plugin.platforms.mac.components = [{ type: 'user-files', source: 'Render Manager.app', dest: 'X' }];
+  const manager = newManager(host, await writeFullCatalog(root, { plugins: [plugin] }));
+  await manager.loadCatalog();
+  await assert.rejects(manager.install('render-manager'), { code: 'PACKAGE_INVALID' });
+});
+
+test('a component type from a newer manager asks for an update instead of breaking the catalog', async () => {
+  const root = await tempDir();
+  const pkg = await colorPackage(root, '1.0.13');
+  const future = { ...colorPlugin(pkg, '1.0.13'), id: 'future' };
+  future.platforms = { mac: { ...future.platforms.mac, components: [{ type: 'hologram', source: 'x' }] } };
+  const manager = newManager(await fakeMac(root, ['2024']), await writeCatalog(root, [colorPlugin(pkg, '1.0.13'), future]));
+  await manager.loadCatalog();
+  const status = await manager.getStatus();
+  assert.equal(status.catalogError, null);
+  assert.equal(status.plugins.find((p) => p.id === 'future').status, 'manager-too-old');
+  await assert.rejects(manager.install('future'), { code: 'MANAGER_TOO_OLD' });
 });
 
 test('a platform build can carry its own version', async () => {
