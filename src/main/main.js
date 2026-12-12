@@ -1,13 +1,13 @@
 'use strict';
 const path = require('node:path');
 
-// Elevated Windows run: apply one plan and exit before any window exists.
-const planFlag = process.argv.indexOf('--luma-privileged-plan');
-if (planFlag !== -1) {
+// Elevated Windows run: carry out one request and exit before any window exists.
+const requestFlag = process.argv.indexOf('--luma-privileged-request');
+if (requestFlag !== -1) {
   const { app } = require('electron');
-  const planFile = process.argv[planFlag + 1];
-  if (!planFile || !path.isAbsolute(planFile)) app.exit(2);
-  else require('../core/privileged').runPlanFile(planFile).then((result) => app.exit(result.ok ? 0 : 1), () => app.exit(1));
+  const requestFile = process.argv[requestFlag + 1];
+  if (!requestFile || !path.isAbsolute(requestFile)) app.exit(2);
+  else require('../core/privileged').runRequestFile(requestFile).then((result) => app.exit(result.ok ? 0 : 1), () => app.exit(1));
   return;
 }
 
@@ -19,7 +19,7 @@ const selfUpdate = require('../core/selfupdate');
 const { TRUSTED_PUBLIC_KEYS } = require('../core/trust');
 const pkg = require('../../package.json');
 
-const CATALOG_URL = process.env.LUMA_CATALOG_URL || pkg.lumaManager.catalogUrl;
+const CATALOG_URL = (!app.isPackaged && process.env.LUMA_CATALOG_URL) || pkg.lumaManager.catalogUrl;
 // Unsigned catalogs are a development convenience only.
 const ALLOW_UNSIGNED = !app.isPackaged && (process.env.LUMA_ALLOW_UNSIGNED_CATALOG === '1' || TRUSTED_PUBLIC_KEYS.length === 0);
 
@@ -43,7 +43,8 @@ const manager = createManager({
   fetchImpl: (url, options) => net.fetch(url, options),
   allowUnsigned: ALLOW_UNSIGNED,
   allowInsecureUrls: !app.isPackaged,
-  elevate: (ops) => runElevated(host, ops, {
+  minCatalogSerial: pkg.lumaManager.minCatalogSerial || 0,
+  elevate: (request) => runElevated(host, request, {
     execPath: process.execPath,
     helperPath: path.join(__dirname, '..', 'core', 'privileged.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`),
     appArgs: process.defaultApp ? [app.getAppPath()] : [],
@@ -105,8 +106,14 @@ ipcMain.handle('luma:self-update', () => exclusive(async () => {
     await selfUpdate.swapMac({ host, ...prepared });
     app.relaunch();
   } else {
+    // The installer is per-machine and asks Windows for administrator rights
+    // itself, which a plain spawn cannot do, so it starts through the shell.
     // NSIS: /S silent, --updated keeps settings, --force-run starts the new version.
-    require('node:child_process').spawn(prepared.file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+    const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+    const command = `try { Start-Process -FilePath ${quote(prepared.file)} -ArgumentList '/S','--updated','--force-run' -ErrorAction Stop; exit 0 } catch { exit 1223 }`;
+    const powershell = path.join(host.paths.systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const launched = await host.exec(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')]);
+    if (launched.code !== 0) throw Object.assign(new Error('The update was cancelled'), { code: 'USER_CANCELLED' });
   }
   setTimeout(() => app.exit(0), 300);
   return { version: prepared.version };

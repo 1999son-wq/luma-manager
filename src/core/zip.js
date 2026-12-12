@@ -49,8 +49,9 @@ async function listEntries(file) {
       const nameLength = directory.readUInt16LE(at + 28);
       const extraLength = directory.readUInt16LE(at + 30);
       const commentLength = directory.readUInt16LE(at + 32);
-      const madeBy = directory.readUInt16LE(at + 4) >> 8;
-      const mode = madeBy === 3 ? directory.readUInt32LE(at + 38) >>> 16 : 0;
+      // Unix mode bits, whatever "made by" claims: ditto and bsdtar honour
+      // them either way.
+      const mode = directory.readUInt32LE(at + 38) >>> 16;
       const raw = directory.subarray(at + 46, at + 46 + nameLength);
       const name = raw.toString(flags & 0x800 ? 'utf8' : 'latin1');
       entries.push({ name, isDirectory: name.endsWith('/'), isSymlink: (mode & 0o170000) === 0o120000 });
@@ -72,7 +73,7 @@ function checkEntries(entries, { allowSymlinks = false } = {}) {
     const bad = !name || name.includes('\\') || name.includes('\0') || name.includes(':') || name.startsWith('/') ||
       name.replace(/\/$/, '').split('/').some((segment) => segment === '..' || segment === '');
     if (bad) throw Object.assign(new Error(`Unsafe path in package: ${name}`), { code: 'PACKAGE_INVALID' });
-    if (entry.isSymlink && !allowSymlinks && !name.startsWith('__MACOSX/')) {
+    if (entry.isSymlink && !allowSymlinks) {
       throw Object.assign(new Error(`Symbolic links are not allowed in packages: ${name}`), { code: 'PACKAGE_INVALID' });
     }
   }

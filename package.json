@@ -13,11 +13,13 @@
     "dist:win": "electron-builder --win --publish never"
   },
   "lumaManager": {
-    "catalogUrl": "https://raw.githubusercontent.com/1999son-wq/luma-releases/main/catalog.json"
+    "catalogUrl": "https://raw.githubusercontent.com/1999son-wq/luma-releases/main/catalog.json",
+    "minCatalogSerial": 0
   },
   "devDependencies": {
     "electron": "^45.7.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "playwright": "1.66.0"
   },
   "build": {
     "appId": "studio.luma.manager",
@@ -62,9 +64,15 @@
     },
     "nsis": {
       "oneClick": false,
-      "perMachine": false,
+      "perMachine": true,
       "allowToChangeInstallationDirectory": true,
       "artifactName": "LUMA-Manager-Setup-${version}.${ext}"
+    },
+    "electronFuses": {
+      "runAsNode": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableCookieEncryption": true
     }
   }
 }

@@ -45,6 +45,7 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
       aePreferences: at(appData, 'Adobe', 'After Effects'),
       userFilesBase: at(appData),
       applications: at(env.ProgramFiles || 'C:\\Program Files', 'Adobe'),
+      systemRoot: env.SystemRoot || 'C:\\Windows',
     };
   } else {
     paths = null;
@@ -113,7 +114,7 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
     await fsp.mkdir(destination, { recursive: true });
     let result;
     if (key === 'mac' && !root) result = await exec('/usr/bin/ditto', ['-x', '-k', zip, destination]);
-    else if (key === 'win') result = await exec(P.join(env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', destination]);
+    else if (key === 'win') result = await exec(P.join(paths.systemRoot, 'System32', 'tar.exe'), ['-xf', zip, '-C', destination]);
     else result = await exec('unzip', ['-q', zip, '-d', destination]);
     if (result.code !== 0) throw Object.assign(new Error(`Could not extract package: ${result.stderr.trim()}`), { code: 'PACKAGE_INVALID' });
   }
@@ -160,4 +161,23 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
   };
 }
 
-module.exports = { createHost, run };
+// For the elevated helper. Environment variables come from the user (and on
+// Windows HKCU\Environment can override ProgramFiles), so the elevated side
+// reads system folders from HKLM and uses absolute system tool paths.
+async function readRegistry(exec, key, value) {
+  const result = await exec('reg.exe', ['query', key, '/v', value]);
+  const match = new RegExp(`${value}\\s+REG_(?:EXPAND_)?SZ\\s+(.+)`).exec(result.stdout);
+  return match ? match[1].trim() : null;
+}
+
+async function createTrustedHost({ platform = process.platform, exec = run, root = '', home } = {}) {
+  if (platform !== 'win32' || root) return createHost({ platform, exec, root, env: {}, home: home || os.homedir() });
+  const programFiles = await readRegistry(exec, 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion', 'ProgramFilesDir');
+  const systemRoot = await readRegistry(exec, 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', 'SystemRoot');
+  const programDataRaw = await readRegistry(exec, 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList', 'ProgramData');
+  if (!programFiles || !systemRoot || !programDataRaw) throw new Error('Could not read system folders from the registry');
+  const programData = programDataRaw.replace(/%SystemDrive%/i, programFiles.slice(0, 2));
+  return createHost({ platform, exec, env: { ProgramFiles: programFiles, ProgramData: programData, SystemRoot: systemRoot }, home: home || os.homedir() });
+}
+
+module.exports = { createHost, createTrustedHost, run };

@@ -12,7 +12,8 @@ const { parseCatalog, validateCatalog, isSafeRelativePath } = require('../src/co
 const { listEntries, checkEntries } = require('../src/core/zip');
 const { createManager } = require('../src/core/manager');
 const { createHost } = require('../src/core/host');
-const { validatePlan, runPlanFile } = require('../src/core/privileged');
+const { runRequest, runRequestFile } = require('../src/core/privileged');
+const { readResult } = require('../src/core/elevate');
 const { tempDir, writeFiles, makePackage, fakeMac, signingKeys } = require('./helpers');
 
 const plist = (version) => `<plist><dict><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`;
@@ -201,40 +202,93 @@ test('a failed administrator step rolls back the panel', async () => {
   const elevated = [];
   const pkg = await colorPackage(root, '1.0.13');
   const manager = newManager(host, await writeCatalog(root, [colorPlugin(pkg, '1.0.13')]), {
-    elevate: async (ops) => { elevated.push(...ops); throw Object.assign(new Error('denied'), { code: 'USER_CANCELLED' }); },
+    elevate: async (request) => { elevated.push(request); throw Object.assign(new Error('denied'), { code: 'USER_CANCELLED' }); },
   });
   await manager.loadCatalog();
   await assert.rejects(manager.install('luma-color', { allowUnsignedCep: true }), { code: 'USER_CANCELLED' });
   assert.equal(elevated.length, 1);
-  assert.match(elevated[0].dest, /Plug-ins\/LUMA Color\.plugin$/);
-  assert.match(elevated[0].backupDir, /Library\/Application Support\/LUMA Manager\/Backups\/luma-color\//);
-  assert.ok(!elevated[0].backupDir.includes('Users/tester'));
+  // Only what to do goes to the helper, never paths to copy from or back up to.
+  const [request] = elevated;
+  assert.equal(request.action, 'install');
+  assert.equal(request.pluginId, 'luma-color');
+  assert.deepEqual(request.aeTargets, [path.join(root, 'Applications/Adobe After Effects 2024/Plug-ins')]);
+  assert.match(request.zip, /luma-color-1\.0\.13-mac\.zip$/);
+  assert.equal(JSON.parse(Buffer.from(request.catalog, 'base64')).plugins[0].id, 'luma-color');
+  assert.ok(!('ops' in request) && !('backupDir' in request));
   // The previous panel is back in place.
   assert.match(fs.readFileSync(path.join(panelDir, 'CSXS/manifest.xml'), 'utf8'), /1\.0\.4/);
   assert.equal((await manager.getStatus()).plugins[0].status, 'external');
 });
 
-test('privileged helper only accepts AE plug-in folders', async () => {
+test('privileged helper verifies everything itself', async () => {
   const root = await tempDir();
   const host = await fakeMac(root, ['2024']);
-  const source = path.join(root, 'src.plugin');
-  await writeFiles(source, { 'Contents/Info.plist': plist('1') });
+  const keys = signingKeys();
+  const pkg = await colorPackage(root, '1.0.13');
+  const plugin = colorPlugin({ ...pkg, url: 'https://example.com/color.zip' }, '1.0.13');
+  const bytes = Buffer.from(JSON.stringify({ schema: 1, serial: 1, plugins: [plugin] }));
   const plugins = path.join(root, 'Applications/Adobe After Effects 2024/Plug-ins');
-  const backup = path.join(root, 'Library/Application Support/LUMA Manager/Backups/x/1/0');
-  await validatePlan(host, { ops: [{ kind: 'install', source, dest: path.join(plugins, 'X.plugin'), backupDir: backup }] });
-  const refused = [
-    { kind: 'install', source, dest: path.join(root, 'usr/local/bin/x'), backupDir: backup },
-    { kind: 'install', source, dest: path.join(plugins, '../x'), backupDir: backup },
-    { kind: 'install', source, dest: path.join(plugins, 'X.plugin'), backupDir: path.join(root, 'tmp') },
-    { kind: 'chmod', dest: path.join(plugins, 'X.plugin'), backupDir: backup },
-  ];
-  for (const op of refused) await assert.rejects(validatePlan(host, { ops: [op] }), /Refused/);
+  const base = { action: 'install', pluginId: 'luma-color', nonce: 'a'.repeat(32), catalog: bytes.toString('base64'), signature: keys.sign(bytes), zip: pkg.zip, aeTargets: [plugins], removeDests: [] };
+  const run = (changes) => runRequest(host, { ...base, ...changes }, { keys: [keys.publicPem] });
 
-  const planFile = path.join(root, 'plan.json');
-  await fsp.writeFile(planFile, JSON.stringify({ ops: [{ kind: 'install', source, dest: path.join(plugins, 'X.plugin'), backupDir: backup }] }));
-  const result = await runPlanFile(planFile, { platform: 'darwin', home: '/Users/tester', root, exec: host.exec });
-  assert.deepEqual(result, { ok: true });
-  assert.ok(fs.existsSync(path.join(plugins, 'X.plugin/Contents/Info.plist')));
+  // Refused: unsigned or altered catalog, unknown plug-in, a folder that is
+  // not a detected AE Plug-ins folder, a package that is not the signed one.
+  await assert.rejects(run({ signature: keys.sign(Buffer.from('x')) }), /signature/i);
+  await assert.rejects(run({ pluginId: 'other' }), { code: 'REFUSED' });
+  await assert.rejects(run({ aeTargets: [path.join(root, 'usr/local/bin')] }), { code: 'REFUSED' });
+  await assert.rejects(run({ aeTargets: [path.join(plugins, '..')] }), { code: 'REFUSED' });
+  await assert.rejects(run({ nonce: '../x' }), { code: 'REFUSED' });
+  const other = await makePackage(root, 'other', { 'x.txt': 'x' });
+  await assert.rejects(run({ zip: other.zip }), { code: 'REFUSED' });
+  const linkedZip = path.join(root, 'linked.zip');
+  await fsp.symlink(pkg.zip, linkedZip);
+  await assert.rejects(run({ zip: linkedZip }));
+  assert.ok(!fs.existsSync(path.join(plugins, 'LUMA Color.plugin')));
+
+  // Installs only the ae-plugin component; removals outside this plug-in's
+  // effect names are skipped, not carried out.
+  const victim = path.join(root, 'etc/important');
+  await writeFiles(path.dirname(victim), { important: 'keep' });
+  const result = await run({ removeDests: [victim, path.join(plugins, 'Other.plugin')] });
+  assert.deepEqual(result.dests, [path.join(plugins, 'LUMA Color.plugin')]);
+  assert.equal(result.skipped.length, 2);
+  assert.ok(fs.existsSync(path.join(plugins, 'LUMA Color.plugin/Contents/Info.plist')));
+  assert.ok(!fs.existsSync(path.join(plugins, 'LUMAColorPanel')));
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'keep');
+
+  // Uninstall moves it into the helper's own backup folder.
+  await run({ action: 'uninstall', zip: undefined, removeDests: [path.join(plugins, 'LUMA Color.plugin')] });
+  assert.ok(!fs.existsSync(path.join(plugins, 'LUMA Color.plugin')));
+  const backups = path.join(root, 'Library/Application Support/LUMA Manager/Backups/luma-color');
+  assert.equal(fs.readdirSync(backups).length, 1);
+
+  // A Plug-ins folder redirected by a link is not a target.
+  const elsewhere = path.join(root, 'elsewhere');
+  await fsp.mkdir(elsewhere);
+  await fsp.rm(plugins, { recursive: true });
+  await fsp.symlink(elsewhere, plugins);
+  await assert.rejects(run({}), { code: 'REFUSED' });
+  assert.equal(fs.readdirSync(elsewhere).length, 0);
+});
+
+test('privileged result goes to the helper folder, not next to the request', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, ['2024']);
+  const keys = signingKeys();
+  const bytes = Buffer.from(JSON.stringify({ schema: 1, plugins: [] }));
+  const requestFile = path.join(root, 'request.json');
+  const nonce = 'b'.repeat(32);
+  await fsp.writeFile(requestFile, JSON.stringify({ action: 'install', pluginId: 'luma-color', nonce, catalog: bytes.toString('base64'), signature: keys.sign(bytes), zip: '/x', aeTargets: [], removeDests: [] }));
+  const result = await runRequestFile(requestFile, { hostOptions: { platform: 'darwin', home: '/Users/tester', root, exec: host.exec }, keys: [keys.publicPem] });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'REFUSED');
+  assert.deepEqual(await readResult(host, nonce), result);
+  assert.ok(!fs.existsSync(`${requestFile}.result.json`));
+
+  // A request file that is a link is not read.
+  const linked = path.join(root, 'linked.json');
+  await fsp.symlink(requestFile, linked);
+  assert.equal((await runRequestFile(linked, { hostOptions: { platform: 'darwin', home: '/Users/tester', root, exec: host.exec }, keys: [keys.publicPem] })).code, 'REFUSED');
 });
 
 test('scriptui panels and user files (MyKit style)', async () => {

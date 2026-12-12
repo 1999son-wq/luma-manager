@@ -8,17 +8,21 @@ on:
   # Rebuild the installers from the Actions tab without a new tag.
   workflow_dispatch:
 
+# The build only reads the repository; nothing here publishes or pushes.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       - run: npm ci
       - run: npm test
-      - run: sudo apt-get update && sudo apt-get install -y xvfb && npx playwright@1 install-deps chromium >/dev/null
-      - run: npm i --no-save playwright@1 && xvfb-run -a node tests/e2e/electron-smoke.js
+      - run: sudo apt-get update && sudo apt-get install -y xvfb && npx playwright install-deps chromium >/dev/null
+      - run: npm run test:e2e
 
   package:
     needs: test
@@ -29,8 +33,8 @@ jobs:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       - run: npm ci
       # Without signing secrets the apps ship unsigned (see README, "서명 없이 배포").
@@ -62,7 +66,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: luma-manager-${{ matrix.os }}
           path: |

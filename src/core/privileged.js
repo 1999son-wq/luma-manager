@@ -1,66 +1,205 @@
 'use strict';
-// Operations that need administrator rights (AE's own Plug-ins folders).
+// The part of an install that runs with administrator rights: placing
+// native effects into After Effects' own Plug-ins folders.
 //
-// The app writes a plan file and starts this module elevated, once per
-// install: macOS asks for the password via osascript, Windows shows UAC.
-// The elevated side does not trust the plan's paths: it re-detects After
-// Effects itself and only accepts destinations directly inside a detected
-// Plug-ins folder and backups inside the manager's system data folder.
+// It trusts nothing from the unprivileged app except *which* signed plug-in
+// to install and into which AE versions:
+// - the request names a plug-in id and AE folders, and carries the catalog
+//   bytes + signature, which are verified here against trust.js;
+// - the package ZIP is copied into an admin-only work folder, its size and
+//   SHA-256 are checked there, then it is extracted there;
+// - source and destination paths are derived here, destinations only
+//   directly inside AE Plug-ins folders that this side detected and checked
+//   (real path, no links, root-owned on macOS, real AE app);
+// - backups and results live in the manager's system folder, created and
+//   locked down by this side.
+// System folders and tools come from fixed paths or HKLM, not from the
+// environment.
 
+const fs = require('node:fs');
 const fsp = require('node:fs/promises');
-const path = require('node:path');
-const { createHost } = require('./host');
+const crypto = require('node:crypto');
+const { createTrustedHost } = require('./host');
+const { parseCatalog } = require('./catalog');
+const { hashFile } = require('./download');
+const { listEntries, checkEntries } = require('./zip');
 const { applyOps, pruneBackups } = require('./ops');
+const { assertRealPath, assertNoLinks, assertRootOwned, secureSystemData, secureSubdir } = require('./safefs');
 
-function isInside(P, parent, child) {
-  const relative = P.relative(parent, child);
-  return Boolean(relative) && !relative.startsWith('..') && !P.isAbsolute(relative);
+const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const NONCE_PATTERN = /^[0-9a-f]{16,64}$/;
+const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+
+function refuse(message) {
+  return Object.assign(new Error(message), { code: 'REFUSED' });
 }
 
-async function validatePlan(host, plan) {
-  const P = host.path;
-  if (!plan || !Array.isArray(plan.ops) || !plan.ops.length) throw new Error('Empty plan');
-  const pluginDirs = (await host.findAfterEffects()).map((ae) => P.resolve(ae.pluginDir));
-  const backupRoot = P.join(host.paths.systemData, 'Backups');
-  for (const op of plan.ops) {
-    if (!['install', 'remove'].includes(op.kind)) throw new Error(`Refused operation ${op.kind}`);
-    const dest = P.resolve(String(op.dest || ''));
-    const name = P.basename(dest);
-    if (!pluginDirs.includes(P.dirname(dest)) || !name || name.startsWith('.')) throw new Error(`Refused destination ${op.dest}`);
-    if (!isInside(P, backupRoot, P.resolve(String(op.backupDir || '')))) throw new Error(`Refused backup folder ${op.backupDir}`);
-    if (op.kind === 'install') {
-      const stat = await fsp.lstat(op.source);
-      if (stat.isSymbolicLink()) throw new Error(`Refused source ${op.source}`);
-    }
-  }
-}
-
-async function runPlanFile(planFile, hostOptions) {
-  const resultFile = `${planFile}.result.json`;
-  let result;
+// Read the request without following a link at the file itself.
+async function readRequest(file) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let handle;
+  try { handle = await fsp.open(file, flags); } catch { throw refuse('Invalid request file'); }
   try {
-    const host = createHost(hostOptions);
-    const plan = JSON.parse(await fsp.readFile(planFile, 'utf8'));
-    await validatePlan(host, plan);
-    await applyOps(host, plan.ops);
-    // Backups are <systemData>/Backups/<plug-in id>/<stamp>/<n>: keep the newest few per plug-in.
-    const P = host.path;
-    for (const dir of new Set(plan.ops.map((op) => P.dirname(P.dirname(P.resolve(op.backupDir)))))) {
-      if (P.dirname(dir) === P.join(host.paths.systemData, 'Backups')) await pruneBackups(host, dir);
-    }
-    result = { ok: true };
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > MAX_REQUEST_BYTES) throw refuse('Invalid request file');
+    return JSON.parse(await handle.readFile('utf8'));
   } catch (error) {
-    result = { ok: false, message: error.message, rollbackProblems: error.rollbackProblems || [] };
+    // Never echo file contents back (the path may point anywhere).
+    throw error.code === 'REFUSED' ? error : refuse('Invalid request file');
+  } finally {
+    await handle.close();
   }
-  await fsp.writeFile(resultFile, JSON.stringify(result));
+}
+
+// Copy the downloaded package (a user-writable path) without following a
+// link at it and without reading past the size the catalog allows.
+async function copyRegularFile(from, to, maxSize) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
+  const source = await fsp.open(from, flags);
+  try {
+    const stat = await source.stat();
+    if (!stat.isFile() || stat.size !== maxSize) throw refuse('Package does not match the signed catalog');
+    const target = await fsp.open(to, 'wx', 0o600);
+    try {
+      const buffer = Buffer.alloc(1024 * 1024);
+      let total = 0;
+      for (;;) {
+        const { bytesRead } = await source.read(buffer, 0, buffer.length, null);
+        if (!bytesRead) break;
+        total += bytesRead;
+        if (total > maxSize) throw refuse('Package does not match the signed catalog');
+        await target.write(buffer, 0, bytesRead);
+      }
+    } finally {
+      await target.close();
+    }
+  } finally {
+    await source.close();
+  }
+}
+
+// AE installs this side is willing to write into.
+async function checkedAfterEffects(host) {
+  const P = host.path;
+  const result = [];
+  for (const ae of await host.findAfterEffects()) {
+    try {
+      const folder = await assertRealPath(host, P.dirname(ae.pluginDir));
+      const pluginDir = await assertRealPath(host, ae.pluginDir);
+      await assertRootOwned(host, folder);
+      await assertRootOwned(host, pluginDir);
+      if (host.key === 'mac' && !host.root) {
+        const id = await host.exec('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', P.join(ae.app, 'Contents', 'Info.plist')]);
+        if (id.code !== 0 || id.stdout.trim() !== 'com.adobe.AfterEffects') continue;
+      }
+      result.push(pluginDir);
+    } catch { /* not a usable AE install */ }
+  }
   return result;
 }
 
-module.exports = { runPlanFile, validatePlan };
+function validateShape(request) {
+  if (!request || typeof request !== 'object') throw refuse('Invalid request');
+  if (!['install', 'uninstall'].includes(request.action)) throw refuse('Invalid action');
+  if (!ID_PATTERN.test(String(request.pluginId))) throw refuse('Invalid plug-in id');
+  if (!NONCE_PATTERN.test(String(request.nonce))) throw refuse('Invalid nonce');
+  for (const key of ['aeTargets', 'removeDests']) {
+    if (!Array.isArray(request[key]) || !request[key].every((v) => typeof v === 'string')) throw refuse(`Invalid ${key}`);
+  }
+  if (typeof request.catalog !== 'string' || typeof request.signature !== 'string') throw refuse('Catalog missing');
+  if (request.action === 'install' && typeof request.zip !== 'string') throw refuse('Package missing');
+}
 
-// Entry point when started as `ELECTRON_RUN_AS_NODE=1 <app> privileged.js <plan>`.
+async function runRequest(host, request, { keys } = {}) {
+  const P = host.path;
+  validateShape(request);
+  const catalog = parseCatalog(Buffer.from(request.catalog, 'base64'), request.signature, { keys });
+  const plugin = catalog.plugins.find((p) => p.id === request.pluginId);
+  const build = plugin && plugin.platforms[host.key];
+  if (!build) throw refuse('Plug-in is not in the signed catalog for this platform');
+  const components = build.components.filter((c) => c.type === 'ae-plugin');
+  const allowedNames = new Set(components.map((c) => P.basename(c.source)));
+
+  const pluginDirs = await checkedAfterEffects(host);
+  const inPluginDir = (dest) => {
+    const resolved = P.resolve(dest);
+    return pluginDirs.some((dir) => P.dirname(resolved) === dir) && allowedNames.has(P.basename(resolved));
+  };
+  const targets = request.aeTargets.map((dir) => P.resolve(dir));
+  if (!targets.every((dir) => pluginDirs.includes(dir))) throw refuse('Target is not a verified After Effects Plug-ins folder');
+  // Removals are limited to this plug-in's effect names inside verified
+  // Plug-ins folders; anything else is left alone and reported.
+  const removeDests = request.removeDests.map((d) => P.resolve(d));
+  const skipped = removeDests.filter((d) => !inPluginDir(d));
+
+  const systemData = await secureSystemData(host);
+  const backups = await secureSubdir(host, await secureSubdir(host, systemData, 'Backups'), plugin.id);
+  const workRoot = await secureSubdir(host, systemData, 'Work');
+  const work = await fsp.mkdtemp(P.join(workRoot, 'job-'));
+  const stamp = `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '')}-${crypto.randomBytes(3).toString('hex')}`;
+  const backupBase = P.join(backups, stamp);
+  try {
+    const ops = [];
+    if (request.action === 'install') {
+      const zip = P.join(work, 'package.zip');
+      await copyRegularFile(request.zip, zip, build.size);
+      const { size } = await fsp.stat(zip);
+      if (size !== build.size || (await hashFile(zip)) !== build.sha256) throw refuse('Package does not match the signed catalog');
+      checkEntries(await listEntries(zip));
+      const extracted = P.join(work, 'files');
+      await host.extractZip(zip, extracted);
+      await assertNoLinks(host, extracted);
+      const base = build.root ? P.join(extracted, ...build.root.split('/')) : extracted;
+      for (const component of components) {
+        const source = P.join(base, ...component.source.split('/'));
+        await fsp.lstat(source);
+        for (const dir of targets) ops.push({ kind: 'install', source, dest: P.join(dir, P.basename(source)) });
+      }
+    }
+    const installing = new Set(ops.map((op) => op.dest));
+    for (const dest of removeDests) {
+      if (!installing.has(dest) && !skipped.includes(dest)) ops.push({ kind: 'remove', dest });
+    }
+    ops.forEach((op, index) => { op.backupDir = P.join(backupBase, String(index)); });
+    await applyOps(host, ops);
+    await pruneBackups(host, backups);
+    return { dests: ops.filter((op) => op.kind === 'install').map((op) => op.dest), skipped };
+  } finally {
+    await fsp.rm(work, { recursive: true, force: true });
+  }
+}
+
+// Results go into the secured system folder, never next to the request.
+async function writeResult(host, nonce, result) {
+  if (!NONCE_PATTERN.test(String(nonce))) return;
+  const P = host.path;
+  const results = await secureSubdir(host, await secureSystemData(host), 'Results');
+  const names = (await fsp.readdir(results)).filter((n) => n.endsWith('.json')).sort();
+  for (const name of names.slice(0, Math.max(0, names.length - 20))) await fsp.rm(P.join(results, name), { force: true });
+  await fsp.writeFile(P.join(results, `${Date.now()}-${nonce}.json`), JSON.stringify(result), { flag: 'wx', mode: 0o644 });
+}
+
+async function runRequestFile(file, { hostOptions, keys } = {}) {
+  let host;
+  let nonce = null;
+  let result;
+  try {
+    host = await createTrustedHost(hostOptions);
+    const request = await readRequest(file);
+    nonce = request && request.nonce;
+    result = { ok: true, ...(await runRequest(host, request, { keys })) };
+  } catch (error) {
+    result = { ok: false, code: error.code || 'ERROR', message: error.message, rollbackProblems: error.rollbackProblems || [] };
+  }
+  if (host && nonce) await writeResult(host, nonce, result).catch(() => {});
+  return result;
+}
+
+module.exports = { runRequest, runRequestFile, checkedAfterEffects, NONCE_PATTERN };
+
+// Entry point when started as `ELECTRON_RUN_AS_NODE=1 <app> privileged.js <request>`.
 if (require.main === module) {
-  const planFile = process.argv[2];
-  if (!planFile || !path.isAbsolute(planFile)) process.exit(2);
-  runPlanFile(planFile).then((result) => process.exit(result.ok ? 0 : 1), () => process.exit(1));
+  const file = process.argv[2];
+  if (!file || !require('node:path').isAbsolute(file)) process.exit(2);
+  runRequestFile(file).then((result) => process.exit(result.ok ? 0 : 1), () => process.exit(1));
 }

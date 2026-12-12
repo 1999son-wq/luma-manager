@@ -18,11 +18,12 @@ const stamp = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\.
 
 function createManager({
   host, managerVersion, catalogUrl, fetchImpl = globalThis.fetch,
-  allowUnsigned = false, allowInsecureUrls = false, keys, elevate,
+  allowUnsigned = false, allowInsecureUrls = false, keys, elevate, minCatalogSerial = 0,
 }) {
   const P = host.path;
   const stateFile = P.join(host.paths.appData, 'state.json');
   let catalog = null;
+  let catalogRaw = null; // signed bytes, handed to the elevated helper to verify itself
   let catalogError = null;
 
   async function readState() {
@@ -60,8 +61,9 @@ function createManager({
       // customers back to an older plug-in or manager.
       const state = await readState();
       const serial = fresh.serial || 0;
-      if (serial < (state.catalogSerial || 0)) throw fail('CATALOG_ROLLBACK', 'The server returned an older catalog than this computer has already seen');
+      if (serial < Math.max(state.catalogSerial || 0, minCatalogSerial)) throw fail('CATALOG_ROLLBACK', 'The server returned an older catalog than this computer has already seen');
       catalog = fresh;
+      catalogRaw = { catalog: bytes.toString('base64'), signature };
       catalogError = null;
       if (serial > (state.catalogSerial || 0)) { state.catalogSerial = serial; await writeState(state); }
       await fsp.mkdir(host.paths.appData, { recursive: true });
@@ -70,7 +72,10 @@ function createManager({
       catalogError = { code: error.code || 'CATALOG_UNAVAILABLE', message: error.message };
       try {
         const cached = JSON.parse(await fsp.readFile(cacheFile, 'utf8'));
-        catalog = parseCatalog(Buffer.from(cached.catalog, 'base64'), cached.signature, options);
+        const parsed = parseCatalog(Buffer.from(cached.catalog, 'base64'), cached.signature, options);
+        if ((parsed.serial || 0) < minCatalogSerial) throw new Error('Cached catalog is too old');
+        catalog = parsed;
+        catalogRaw = { catalog: cached.catalog, signature: cached.signature };
         catalogError.offline = true;
       } catch { /* nothing cached */ }
     }
@@ -164,9 +169,12 @@ function createManager({
     return state.settings;
   }
 
-  // Splits ops into ones this process can do and ones needing admin rights,
-  // applies the user part first and rolls it back if the admin part fails.
-  async function execute(ops, onProgress) {
+  // Splits ops into ones this process can do and ones needing admin rights.
+  // The admin part is not sent as file operations: the helper gets the signed
+  // catalog, the plug-in id, the package and the AE folders, and works out
+  // and checks every path itself. The user part runs first and is rolled
+  // back if the admin part fails.
+  async function execute(ops, { action, pluginId, zip, onProgress }) {
     const userOps = [];
     const adminOps = [];
     for (const op of ops) {
@@ -174,20 +182,28 @@ function createManager({
       const writable = (await exists(dir)) ? await host.canWrite(dir) : await host.canWrite(P.dirname(dir));
       (op.admin && !writable ? adminOps : userOps).push(op);
     }
-    for (const op of adminOps) op.backupDir = op.backupDir.replace(P.join(host.paths.appData, 'Backups'), P.join(host.paths.systemData, 'Backups'));
     onProgress({ phase: 'install' });
     const journal = await applyOps(host, userOps.map(({ admin, ...op }) => op));
-    if (adminOps.length) {
-      onProgress({ phase: 'admin' });
-      try {
-        await elevate(adminOps.map(({ admin, ...op }) => op));
-      } catch (error) {
-        const problems = await rollback(host, journal);
-        error.rollbackProblems = [...(error.rollbackProblems || []), ...problems];
-        throw error;
-      }
+    if (!adminOps.length) return [];
+    onProgress({ phase: 'admin' });
+    try {
+      if (!catalogRaw) throw fail('CATALOG_UNAVAILABLE', 'No verified catalog');
+      const installs = adminOps.filter((op) => op.kind === 'install');
+      const result = await elevate({
+        action,
+        pluginId,
+        catalog: catalogRaw.catalog,
+        signature: catalogRaw.signature,
+        zip: installs.length ? zip : undefined,
+        aeTargets: [...new Set(installs.map((op) => P.dirname(op.dest)))],
+        removeDests: adminOps.filter((op) => op.kind === 'remove').map((op) => op.dest),
+      });
+      return (result && result.dests) || installs.map((op) => op.dest);
+    } catch (error) {
+      const problems = await rollback(host, journal);
+      error.rollbackProblems = [...(error.rollbackProblems || []), ...problems];
+      throw error;
     }
-    return adminOps.map((op) => op.dest);
   }
 
   async function install(id, { aeTargets, allowUnsignedCep = false, onProgress = () => {} } = {}) {
@@ -249,7 +265,7 @@ function createManager({
         if (newDests.has(old.dest)) continue;
         ops.push({ kind: 'remove', dest: old.dest, backupDir: P.join(backupBase, String(ops.length)), admin: old.type === 'ae-plugin' });
       }
-      const adminDests = await execute(ops, onProgress);
+      const adminDests = await execute(ops, { action: 'install', pluginId: id, zip, onProgress });
 
       if (cepVersions.length) {
         if (!state.cepPrevious) state.cepPrevious = cepPrevious;
@@ -281,7 +297,7 @@ function createManager({
     const ops = installed.components.map((component, index) => ({
       kind: 'remove', dest: component.dest, backupDir: P.join(backupBase, String(index)), admin: component.type === 'ae-plugin',
     }));
-    await execute(ops, onProgress);
+    await execute(ops, { action: 'uninstall', pluginId: id, onProgress });
     delete state.plugins[id];
     // Put CEP back the way it was once no installed plug-in needs it.
     const cepStillNeeded = Object.values(state.plugins).some((p) => p.components.some((c) => c.type === 'cep-extension'));
