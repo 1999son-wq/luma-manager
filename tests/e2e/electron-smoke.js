@@ -87,7 +87,7 @@ async function main() {
   await shot('2-cep-consent');
   await page.getByRole('button', { name: '허용하고 설치' }).click();
   await page.waitForFunction(() => document.querySelector('.toast.success'));
-  assert.equal(await card('LUMA Color').locator('.badge').textContent(), '최신 버전');
+  await card('LUMA Color').locator('.badge', { hasText: '최신 버전' }).waitFor();
   const plugin = (year) => path.join(root, `Applications/Adobe After Effects ${year}/Plug-ins/LUMA Color.plugin`);
   assert.ok(!fs.existsSync(plugin('2024')));
   assert.ok(fs.existsSync(plugin('2025')) && fs.existsSync(plugin('2026')));
@@ -100,8 +100,7 @@ async function main() {
   await card('LUMA Color').locator('details summary').click();
   await shot('4-update-available');
   await card('LUMA Color').getByRole('button', { name: '업데이트' }).click();
-  await page.waitForFunction(() => document.querySelector('.toast.success'));
-  await page.waitForFunction(() => !document.querySelector('.progress'));
+  await card('LUMA Color').locator('.badge', { hasText: '최신 버전' }).waitFor();
   assert.match(fs.readFileSync(path.join(root, 'Users/dev/Library/Application Support/Adobe/CEP/extensions/LUMAColorPanel/CSXS/manifest.xml'), 'utf8'), /1\.0\.14/);
 
   // Uninstall.
