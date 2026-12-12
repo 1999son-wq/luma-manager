@@ -1,0 +1,41 @@
+{
+  "name": "luma-manager",
+  "productName": "LUMA Manager",
+  "version": "0.1.0",
+  "description": "Install and update LUMA plug-ins for After Effects",
+  "private": true,
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "xvfb-run -a node tests/e2e/electron-smoke.js",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:win": "electron-builder --win --publish never"
+  },
+  "lumaManager": {
+    "catalogUrl": "https://raw.githubusercontent.com/1999son-wq/luma-releases/main/catalog.json"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "studio.luma.manager",
+    "productName": "LUMA Manager",
+    "files": ["src/**/*", "package.json"],
+    "asarUnpack": ["src/core/**"],
+    "directories": { "output": "dist" },
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "target": [{ "target": "dmg", "arch": ["universal"] }, { "target": "zip", "arch": ["universal"] }]
+    },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

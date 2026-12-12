@@ -1,0 +1,283 @@
+'use strict';
+(() => {
+  const api = window.luma;
+  const STRINGS = window.LUMA_STRINGS;
+  const $ = (id) => document.getElementById(id);
+
+  const ui = {
+    status: null,
+    language: null,
+    progress: {},       // plug-in id -> { phase, received, total }
+    working: null,      // plug-in id being changed
+    openNotes: new Set(),
+    cepConsent: false,
+    selectedTargets: null,
+  };
+
+  const detectLanguage = () => {
+    const lang = (navigator.language || 'en').slice(0, 2);
+    return STRINGS[lang] ? lang : 'en';
+  };
+  const t = () => STRINGS[ui.language] || STRINGS.en;
+  const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_m, key) => (values[key] ?? ''));
+  const local = (value) => (value == null ? '' : typeof value === 'string' ? value : value[ui.language] || value.en || Object.values(value)[0] || '');
+
+  function el(tag, attributes = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attributes)) {
+      if (value === false || value == null) continue;
+      if (key === 'class') node.className = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else if (value === true) node.setAttribute(key, '');
+      else node.setAttribute(key, value);
+    }
+    for (const child of children.flat()) if (child != null && child !== false) node.append(child);
+    return node;
+  }
+
+  function toast(message, kind = 'info') {
+    const box = $('toast');
+    box.textContent = message;
+    box.className = `toast ${kind}`;
+    box.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { box.hidden = true; }, kind === 'error' ? 9000 : 5000);
+  }
+
+  function errorText(error) {
+    const errors = t().errors;
+    let text = errors[error.code] || error.message;
+    if (error.code === 'PRIVILEGED_FAILED' || error.code === 'ELEVATION_FAILED') text += ` (${error.message})`;
+    if (error.rollbackProblems && error.rollbackProblems.length) text += `\n${errors.rollback}\n${error.rollbackProblems.join('\n')}`;
+    return text;
+  }
+
+  function confirmDialog({ title, body, ok }) {
+    const dialog = $('confirm');
+    $('confirm-title').textContent = title;
+    $('confirm-body').textContent = body;
+    $('confirm-ok').textContent = ok;
+    $('confirm-cancel').textContent = t().cancel;
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true }));
+  }
+
+  async function load(refresh = false) {
+    const response = await api.status({ refresh });
+    if (response.error) { toast(errorText(response.error), 'error'); return; }
+    ui.status = response.result;
+    if (!ui.language) ui.language = ui.status.settings.language || detectLanguage();
+    const detected = ui.status.aeInstalls.map((ae) => ae.pluginDir);
+    const saved = ui.status.settings.aeTargets;
+    ui.selectedTargets = saved ? saved.filter((dir) => detected.includes(dir)) : detected;
+    render();
+  }
+
+  // ---------- actions ----------
+
+  async function runInstall(plugin, aeTargets) {
+    ui.working = plugin.id;
+    ui.progress[plugin.id] = { phase: 'download', received: 0, total: plugin.size };
+    render();
+    let response = await api.install(plugin.id, { aeTargets, allowUnsignedCep: ui.cepConsent });
+    if (response.error && response.error.code === 'CEP_CONSENT_REQUIRED') {
+      const ok = await confirmDialog({
+        title: t().cepTitle,
+        body: fill(t().cepBody, { versions: (response.error.cepVersions || [11, 12]).join(', ') }),
+        ok: t().allow,
+      });
+      if (ok) {
+        ui.cepConsent = true;
+        response = await api.install(plugin.id, { aeTargets, allowUnsignedCep: true });
+      } else {
+        response = null;
+      }
+    }
+    ui.working = null;
+    delete ui.progress[plugin.id];
+    if (response && response.error) toast(errorText(response.error), 'error');
+    else if (response) toast(fill(t().doneInstall, { name: local(plugin.name), v: plugin.latestVersion }), 'success');
+    await load();
+    return Boolean(response && !response.error);
+  }
+
+  async function runUninstall(plugin) {
+    const ok = await confirmDialog({
+      title: fill(t().uninstallTitle, { name: local(plugin.name) }),
+      body: t().uninstallBody,
+      ok: t().confirmUninstall,
+    });
+    if (!ok) return;
+    ui.working = plugin.id;
+    ui.progress[plugin.id] = { phase: 'install' };
+    render();
+    const response = await api.uninstall(plugin.id);
+    ui.working = null;
+    delete ui.progress[plugin.id];
+    if (response.error) toast(errorText(response.error), 'error');
+    else toast(fill(t().doneUninstall, { name: local(plugin.name) }), 'success');
+    await load();
+  }
+
+  async function updateAll() {
+    for (const plugin of ui.status.plugins.filter((p) => p.status === 'update-available')) {
+      if (!(await runInstall(plugin, undefined))) break;
+    }
+  }
+
+  // ---------- rendering ----------
+
+  function banner(kind, text, action) {
+    return el('div', { class: `banner ${kind}` }, el('span', {}, text), action || null);
+  }
+
+  function renderBanners() {
+    const s = ui.status;
+    const box = $('banners');
+    box.replaceChildren();
+    if (s.aeRunning) box.append(banner('warn', t().aeRunning));
+    if (s.catalogError) box.append(banner(s.catalogError.offline ? 'warn' : 'error', s.catalogError.offline ? t().offline : `${t().catalogFailed} ${errorText(s.catalogError)}`));
+    const latest = s.latestManager;
+    if (latest && compareVersions(latest.latestVersion, s.managerVersion) > 0) {
+      box.append(banner('info', fill(t().managerUpdate, { v: latest.latestVersion }),
+        latest.downloadUrl ? el('button', { class: 'link', type: 'button', onclick: () => api.open(latest.downloadUrl) }, t().download) : null));
+    }
+  }
+
+  function compareVersions(a, b) {
+    const pa = String(a).split('-')[0].split('.').map(Number);
+    const pb = String(b).split('-')[0].split('.').map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d) return Math.sign(d);
+    }
+    return 0;
+  }
+
+  function renderTargets() {
+    const list = $('ae-list');
+    list.replaceChildren();
+    const installs = ui.status.aeInstalls;
+    if (!installs.length) { list.append(el('p', { class: 'note' }, t().noAe)); return; }
+    for (const ae of installs) {
+      const checked = ui.selectedTargets.includes(ae.pluginDir);
+      list.append(el('label', { class: `chip${checked ? ' on' : ''}`, title: ae.pluginDir },
+        el('input', {
+          type: 'checkbox', checked, disabled: Boolean(ui.working),
+          onchange: async (event) => {
+            const set = new Set(ui.selectedTargets);
+            if (event.target.checked) set.add(ae.pluginDir); else set.delete(ae.pluginDir);
+            ui.selectedTargets = installs.map((x) => x.pluginDir).filter((dir) => set.has(dir));
+            await api.saveSettings({ aeTargets: ui.selectedTargets });
+            render();
+          },
+        }),
+        ae.name.replace(/^Adobe /, '')));
+    }
+  }
+
+  const sameTargets = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
+  function pluginActions(plugin) {
+    const s = ui.status;
+    const blocked = Boolean(ui.working) || s.aeRunning;
+    const button = (label, kind, onclick) => el('button', { class: kind, type: 'button', disabled: blocked, onclick }, label);
+    const uninstall = button(t().uninstall, 'ghost danger', () => runUninstall(plugin));
+    switch (plugin.status) {
+      case 'not-installed': return [button(t().install, 'primary', () => runInstall(plugin, ui.selectedTargets))];
+      case 'external': return [button(t().takeOver, 'primary', () => runInstall(plugin, ui.selectedTargets))];
+      case 'update-available': return [uninstall, button(t().update, 'primary', () => runInstall(plugin, undefined))];
+      case 'broken': return [uninstall, button(t().repair, 'primary', () => runInstall(plugin, undefined))];
+      case 'installed': {
+        const targetsChanged = plugin.needsAfterEffects && plugin.aeTargets && !sameTargets(plugin.aeTargets, ui.selectedTargets);
+        return [uninstall, targetsChanged
+          ? button(t().applyTargets, 'primary', () => runInstall(plugin, ui.selectedTargets))
+          : button(t().reinstall, 'ghost', () => runInstall(plugin, undefined))];
+      }
+      case 'orphaned': return [uninstall];
+      default: return [];
+    }
+  }
+
+  function progressView(plugin) {
+    const progress = ui.progress[plugin.id];
+    if (!progress) return null;
+    const label = t().phase[progress.phase] || '';
+    const ratio = progress.phase === 'download' && progress.total ? progress.received / progress.total : null;
+    const bar = el('div', { class: `bar${ratio == null ? ' indeterminate' : ''}` }, el('span'));
+    if (ratio != null) bar.firstChild.style.width = `${Math.round(ratio * 100)}%`;
+    return el('div', { class: 'progress' }, bar, el('span', { class: 'muted' },
+      ratio != null ? `${label} ${Math.round(ratio * 100)}%` : label));
+  }
+
+  function renderPlugins() {
+    const box = $('plugins');
+    box.replaceChildren();
+    for (const plugin of ui.status.plugins) {
+      const versions = el('div', { class: 'versions' },
+        el('span', {}, `${t().installed} `, el('b', {}, plugin.installedVersion || plugin.externalVersion || '—')),
+        plugin.latestVersion ? el('span', {}, `${t().latest} `, el('b', {}, plugin.latestVersion)) : null);
+      const notes = local(plugin.releaseNotes);
+      const details = notes ? el('details', {
+        open: ui.openNotes.has(plugin.id),
+        ontoggle: (event) => { if (event.target.open) ui.openNotes.add(plugin.id); else ui.openNotes.delete(plugin.id); },
+      }, el('summary', {}, t().releaseNotes), el('p', { class: 'notes' }, notes)) : null;
+      let hint = null;
+      if (plugin.status === 'external') hint = fill(t().externalNote, { v: plugin.externalVersion === 'unknown' ? '' : plugin.externalVersion });
+      if (plugin.status === 'broken') hint = t().brokenNote;
+      box.append(el('article', { class: `card status-${plugin.status}` },
+        el('div', { class: 'card-main' },
+          el('div', { class: 'title-row' },
+            el('h3', {}, local(plugin.name)),
+            el('span', { class: `badge ${plugin.status}` }, t().status[plugin.status] || plugin.status)),
+          plugin.description ? el('p', { class: 'description' }, local(plugin.description)) : null,
+          versions,
+          hint ? el('p', { class: 'hint' }, hint) : null,
+          details,
+          progressView(plugin)),
+        el('div', { class: 'card-actions' }, pluginActions(plugin))));
+    }
+  }
+
+  function render() {
+    if (!ui.status) return;
+    const s = ui.status;
+    document.documentElement.lang = ui.language;
+    $('language').value = ui.language;
+    $('refresh').textContent = t().refresh;
+    $('targets-title').textContent = t().aeTargets;
+    $('targets-note').textContent = t().targetsNote;
+    $('open-backups').textContent = t().openBackups;
+    $('version').textContent = `LUMA Manager ${s.managerVersion}`;
+    const updates = s.plugins.filter((p) => p.status === 'update-available').length;
+    const updateAllButton = $('update-all');
+    updateAllButton.hidden = updates < 2;
+    updateAllButton.textContent = fill(t().updateAllCount, { n: updates });
+    updateAllButton.disabled = Boolean(ui.working) || s.aeRunning;
+    $('refresh').disabled = Boolean(ui.working);
+    renderBanners();
+    renderTargets();
+    renderPlugins();
+  }
+
+  // ---------- wiring ----------
+
+  api.onProgress((progress) => {
+    if (!ui.progress[progress.id]) return;
+    ui.progress[progress.id] = progress;
+    renderPlugins();
+  });
+  $('refresh').addEventListener('click', () => load(true));
+  $('update-all').addEventListener('click', updateAll);
+  $('open-backups').addEventListener('click', () => api.revealBackups());
+  $('language').addEventListener('change', async (event) => {
+    ui.language = event.target.value;
+    await api.saveSettings({ language: ui.language });
+    render();
+  });
+  // Pick up AE being opened/closed and new installs without a manual refresh.
+  setInterval(() => { if (!ui.working && document.visibilityState === 'visible') load(false); }, 8000);
+
+  load(true);
+})();

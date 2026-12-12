@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+// Release tool for the LUMA catalog.
+//
+//   node tools/catalog.mjs keygen [--key FILE]
+//       Create the Ed25519 signing key (kept OUTSIDE the repository) and add
+//       its public key to src/core/trust.js. Run once.
+//
+//   node tools/catalog.mjs add --catalog FILE --plugin ID --platform mac|win
+//       --version X.Y.Z --zip FILE --url HTTPS_URL [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
+//       Record one built package: checks the ZIP, finds its top folder,
+//       makes sure every component listed for the plug-in is inside, and
+//       writes url, sha256, size and version for that platform.
+//
+//   node tools/catalog.mjs sign --catalog FILE [--key FILE]
+//       Validate the catalog and write FILE.sig.
+//
+//   node tools/catalog.mjs verify --catalog FILE
+//       Check FILE.sig against the keys in src/core/trust.js.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { validateCatalog, verifySignature } = require('../src/core/catalog.js');
+const { listEntries, checkEntries } = require('../src/core/zip.js');
+const { isValid } = require('../src/core/version.js');
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const trustFile = path.join(here, '..', 'src', 'core', 'trust.js');
+const defaultKey = path.join(os.homedir(), '.luma-manager', 'catalog-signing-key.pem');
+
+function args(list) {
+  const out = { _: [] };
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].startsWith('--')) out[list[i].slice(2)] = list[i + 1], i++;
+    else out._.push(list[i]);
+  }
+  return out;
+}
+
+function die(message) {
+  console.error(`error: ${message}`);
+  process.exit(1);
+}
+
+const need = (opts, name) => opts[name] || die(`--${name} is required`);
+const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+const writeJson = (file, value) => fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+
+function keygen(opts) {
+  const keyFile = opts.key || defaultKey;
+  if (fs.existsSync(keyFile)) die(`${keyFile} already exists. Delete it only if you really want a new key.`);
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  fs.mkdirSync(path.dirname(keyFile), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  const pem = publicKey.export({ type: 'spki', format: 'pem' }).trim();
+  const trust = fs.readFileSync(trustFile, 'utf8');
+  const entry = `  ${JSON.stringify(`${pem}\n`)},\n  // END TRUSTED KEYS`;
+  fs.writeFileSync(trustFile, trust.replace('  // END TRUSTED KEYS', entry));
+  console.log(`Private key: ${keyFile}  (back it up somewhere safe; never commit it)`);
+  console.log(`Public key added to ${path.relative(process.cwd(), trustFile)}. Commit that file and rebuild the app.`);
+}
+
+async function add(opts) {
+  const catalogFile = need(opts, 'catalog');
+  const id = need(opts, 'plugin');
+  const platform = need(opts, 'platform');
+  const version = need(opts, 'version');
+  const zip = need(opts, 'zip');
+  const url = need(opts, 'url');
+  if (!['mac', 'win'].includes(platform)) die('--platform must be mac or win');
+  if (!isValid(version)) die(`invalid version ${version}`);
+  const catalog = readJson(catalogFile);
+  const plugin = catalog.plugins.find((p) => p.id === id) || die(`plug-in ${id} is not in the catalog. Add its entry (name, components) first.`);
+  const build = plugin.platforms[platform] || die(`${id} has no ${platform} entry. Add its components first.`);
+
+  const entries = checkEntries(await listEntries(zip)).filter((e) => !e.name.startsWith('__MACOSX/'));
+  const tops = new Set(entries.map((e) => e.name.split('/')[0]));
+  const single = tops.size === 1 && entries.some((e) => e.name.includes('/')) ? [...tops][0] : null;
+  const root = opts.root !== undefined ? (opts.root || undefined) : single && !build.components.some((c) => c.source.split('/')[0] === single) ? single : undefined;
+  const names = new Set(entries.map((e) => e.name.replace(/\/$/, '')));
+  for (const component of build.components) {
+    const wanted = root ? `${root}/${component.source}` : component.source;
+    if (!names.has(wanted) && ![...names].some((n) => n.startsWith(`${wanted}/`))) die(`ZIP does not contain ${wanted}`);
+  }
+  const bytes = fs.readFileSync(zip);
+  Object.assign(build, {
+    version, url,
+    sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+    size: bytes.length,
+  });
+  if (root) build.root = root; else delete build.root;
+  // The headline version is the newest of the platform builds.
+  const versions = Object.values(plugin.platforms).map((b) => b.version || plugin.version);
+  const { compare } = require('../src/core/version.js');
+  plugin.version = versions.sort(compare).at(-1);
+  const notes = Object.fromEntries(['ko', 'en', 'ja'].filter((l) => opts[`notes-${l}`]).map((l) => [l, opts[`notes-${l}`]]));
+  if (Object.keys(notes).length) plugin.releaseNotes = notes;
+  validateCatalog(catalog);
+  writeJson(catalogFile, catalog);
+  console.log(`${id} ${platform} ${version}: ${build.size} bytes, sha256 ${build.sha256}${root ? `, root "${root}"` : ''}`);
+  console.log('Next: upload the ZIP to that URL, then run "sign".');
+}
+
+function sign(opts) {
+  const catalogFile = need(opts, 'catalog');
+  const keyFile = opts.key || defaultKey;
+  const bytes = fs.readFileSync(catalogFile);
+  validateCatalog(JSON.parse(bytes.toString('utf8')));
+  const key = crypto.createPrivateKey(fs.readFileSync(keyFile));
+  const signature = crypto.sign(null, bytes, key).toString('base64');
+  if (!verifySignature(bytes, signature)) die('The signing key is not listed in src/core/trust.js; the app would reject this catalog.');
+  fs.writeFileSync(`${catalogFile}.sig`, `${signature}\n`);
+  console.log(`Signed: ${catalogFile}.sig`);
+}
+
+function verify(opts) {
+  const catalogFile = need(opts, 'catalog');
+  const bytes = fs.readFileSync(catalogFile);
+  const ok = verifySignature(bytes, fs.readFileSync(`${catalogFile}.sig`, 'utf8'));
+  console.log(ok ? 'Signature OK' : 'Signature INVALID');
+  if (ok) validateCatalog(JSON.parse(bytes.toString('utf8')));
+  process.exit(ok ? 0 : 1);
+}
+
+const opts = args(process.argv.slice(2));
+const commands = { keygen, add, sign, verify };
+const command = commands[opts._[0]];
+if (!command) die(`usage: node tools/catalog.mjs ${Object.keys(commands).join('|')} [options]  (see the top of this file)`);
+await command(opts);

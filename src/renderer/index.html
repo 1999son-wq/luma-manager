@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LUMA Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><span>LUMA Manager</span></div>
+    <div class="actions">
+      <select id="language" aria-label="Language">
+        <option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option>
+      </select>
+      <button id="refresh" class="ghost" type="button"></button>
+      <button id="update-all" class="primary" type="button" hidden></button>
+    </div>
+  </header>
+
+  <main>
+    <div id="banners"></div>
+
+    <section class="targets" aria-labelledby="targets-title">
+      <h2 id="targets-title"></h2>
+      <div id="ae-list" class="ae-list"></div>
+      <p id="targets-note" class="note"></p>
+    </section>
+
+    <section id="plugins" class="plugins" aria-live="polite"></section>
+
+    <footer class="footer">
+      <button id="open-backups" class="link" type="button"></button>
+      <span id="version" class="muted"></span>
+    </footer>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h3 id="confirm-title"></h3>
+      <p id="confirm-body"></p>
+      <div class="dialog-actions">
+        <button value="cancel" id="confirm-cancel" class="ghost"></button>
+        <button value="ok" id="confirm-ok" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

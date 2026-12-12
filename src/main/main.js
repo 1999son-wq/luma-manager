@@ -1,0 +1,147 @@
+'use strict';
+const path = require('node:path');
+
+// Elevated Windows run: apply one plan and exit before any window exists.
+const planFlag = process.argv.indexOf('--luma-privileged-plan');
+if (planFlag !== -1) {
+  const { app } = require('electron');
+  const planFile = process.argv[planFlag + 1];
+  if (!planFile || !path.isAbsolute(planFile)) app.exit(2);
+  else require('../core/privileged').runPlanFile(planFile).then((result) => app.exit(result.ok ? 0 : 1), () => app.exit(1));
+  return;
+}
+
+const { app, BrowserWindow, ipcMain, net, shell, Menu } = require('electron');
+const { createHost } = require('../core/host');
+const { createManager } = require('../core/manager');
+const { runElevated } = require('../core/elevate');
+const { TRUSTED_PUBLIC_KEYS } = require('../core/trust');
+const pkg = require('../../package.json');
+
+const CATALOG_URL = process.env.LUMA_CATALOG_URL || pkg.lumaManager.catalogUrl;
+// Unsigned catalogs are a development convenience only.
+const ALLOW_UNSIGNED = !app.isPackaged && (process.env.LUMA_ALLOW_UNSIGNED_CATALOG === '1' || TRUSTED_PUBLIC_KEYS.length === 0);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+}
+
+// Development only: run against a fake macOS/Windows folder tree (tests/e2e).
+const host = !app.isPackaged && process.env.LUMA_FAKE_ROOT
+  ? createHost({ platform: process.env.LUMA_FAKE_PLATFORM || 'darwin', home: '/Users/dev', root: process.env.LUMA_FAKE_ROOT })
+  : createHost();
+let window = null;
+let busy = false;
+let catalogLoadedAt = 0;
+
+const manager = createManager({
+  host,
+  managerVersion: app.getVersion(),
+  catalogUrl: CATALOG_URL,
+  fetchImpl: (url, options) => net.fetch(url, options),
+  allowUnsigned: ALLOW_UNSIGNED,
+  allowInsecureUrls: !app.isPackaged,
+  elevate: (ops) => runElevated(host, ops, {
+    execPath: process.execPath,
+    helperPath: path.join(__dirname, '..', 'core', 'privileged.js').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`),
+    appArgs: process.defaultApp ? [app.getAppPath()] : [],
+    prompt: 'LUMA Manager needs your password to install After Effects plug-ins.',
+    workDir: path.join(host.paths.appData, 'Elevation'),
+  }),
+});
+
+function sendProgress(id, progress) {
+  if (window && !window.isDestroyed()) window.webContents.send('luma:progress', { id, ...progress });
+}
+
+function serializeError(error) {
+  return { error: { code: error.code || 'ERROR', message: error.message, cepVersions: error.cepVersions, rollbackProblems: error.rollbackProblems } };
+}
+
+// Only one install/uninstall at a time.
+async function exclusive(task) {
+  if (busy) return serializeError(Object.assign(new Error('Another operation is running'), { code: 'BUSY' }));
+  busy = true;
+  try { return { result: await task() }; } catch (error) { return serializeError(error); } finally { busy = false; }
+}
+
+ipcMain.handle('luma:status', async (_event, { refresh = false } = {}) => {
+  try {
+    if (!host.key) throw Object.assign(new Error('LUMA Manager runs on macOS and Windows'), { code: 'UNSUPPORTED' });
+    if (refresh || Date.now() - catalogLoadedAt > 5 * 60 * 1000) {
+      await manager.loadCatalog();
+      catalogLoadedAt = Date.now();
+    }
+    return { result: { ...(await manager.getStatus()), busy } };
+  } catch (error) {
+    return serializeError(error);
+  }
+});
+
+ipcMain.handle('luma:install', (_event, { id, aeTargets, allowUnsignedCep }) => exclusive(() =>
+  manager.install(String(id), {
+    aeTargets: Array.isArray(aeTargets) ? aeTargets.map(String) : undefined,
+    allowUnsignedCep: allowUnsignedCep === true,
+    onProgress: (progress) => sendProgress(id, progress),
+  })));
+
+ipcMain.handle('luma:uninstall', (_event, { id }) => exclusive(() =>
+  manager.uninstall(String(id), { onProgress: (progress) => sendProgress(id, progress) })));
+
+ipcMain.handle('luma:settings', async (_event, settings) => {
+  const allowed = {};
+  if (settings && typeof settings.language === 'string') allowed.language = settings.language.slice(0, 8);
+  if (settings && Array.isArray(settings.aeTargets)) allowed.aeTargets = settings.aeTargets.map(String);
+  return { result: await manager.saveSettings(allowed) };
+});
+
+ipcMain.handle('luma:open', async (_event, { url }) => {
+  if (typeof url === 'string' && /^https:\/\//.test(url)) await shell.openExternal(url);
+  return { result: true };
+});
+
+ipcMain.handle('luma:reveal-backups', async () => {
+  const dir = path.join(host.paths.appData, 'Backups');
+  await require('node:fs/promises').mkdir(dir, { recursive: true });
+  await shell.openPath(dir);
+  return { result: true };
+});
+
+function createWindow() {
+  window = new BrowserWindow({
+    width: 880,
+    height: 720,
+    minWidth: 640,
+    minHeight: 480,
+    title: 'LUMA Manager',
+    backgroundColor: '#17181b',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  // Closing mid-install could leave a plug-in half replaced.
+  window.on('close', (event) => {
+    if (!busy) return;
+    event.preventDefault();
+    require('electron').dialog.showMessageBox(window, { type: 'warning', message: 'An installation is in progress. Please wait until it finishes.' });
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+}
+
+app.on('second-instance', () => {
+  if (window) { if (window.isMinimized()) window.restore(); window.focus(); }
+});
+
+app.whenReady().then(() => {
+  if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on('window-all-closed', () => app.quit());

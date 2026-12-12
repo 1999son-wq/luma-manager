@@ -1,0 +1,120 @@
+'use strict';
+// End-to-end check of the real Electron app against a fake macOS tree.
+//   xvfb-run -a node tests/e2e/electron-smoke.js [screenshot-dir]
+// Installs LUMA Color through the UI (including the CEP consent dialog),
+// then updates and uninstalls it, and saves screenshots along the way.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const { _electron: electron } = require('playwright');
+const { tempDir, writeFiles, makePackage, fakeMac } = require('../helpers');
+
+const manifest = (v) => `<ExtensionManifest ExtensionBundleVersion="${v}"></ExtensionManifest>`;
+
+async function colorPackage(dir, version) {
+  return makePackage(dir, `color-${version}`, {
+    [`LUMAColor-mac-${version}/LUMA Color.plugin/Contents/Info.plist`]: `<string>${version}</string>`,
+    [`LUMAColor-mac-${version}/LUMAColorPanel/CSXS/manifest.xml`]: manifest(version),
+  });
+}
+
+function catalogFor(pkg, version, textFill) {
+  return {
+    schema: 1,
+    manager: { latestVersion: '0.2.0', downloadUrl: 'https://example.com/' },
+    plugins: [
+      {
+        id: 'luma-color', name: 'LUMA Color', version,
+        description: { ko: '컬러 그레이딩 플러그인과 에디터 패널.', en: 'Color grading plug-in and editor panel.' },
+        releaseNotes: { ko: `${version} 변경 사항`, en: `${version} changes` },
+        platforms: { mac: { url: pkg.url, sha256: pkg.sha256, size: pkg.size, root: `LUMAColor-mac-${version}`, components: [
+          { type: 'ae-plugin', source: 'LUMA Color.plugin' },
+          { type: 'cep-extension', source: 'LUMAColorPanel', versionProbe: { file: 'CSXS/manifest.xml', pattern: 'ExtensionBundleVersion="([^"]+)"' } },
+        ] } },
+      },
+      {
+        id: 'luma-text-fill', name: 'LUMA Text Fill', version: '1.8.0',
+        description: { ko: '텍스트·셰이프 채우기 플러그인.', en: 'Text and shape fill plug-in.' },
+        platforms: { mac: { url: textFill.url, sha256: textFill.sha256, size: textFill.size, components: [{ type: 'ae-plugin', source: 'LUMA Text Fill.plugin' }] } },
+      },
+      {
+        id: 'luma-win-only', name: 'Windows only sample', version: '1.0.0',
+        platforms: { win: { url: 'https://example.com/x.zip', sha256: '0'.repeat(64), size: 1, components: [{ type: 'ae-plugin', source: 'x.aex' }] } },
+      },
+    ],
+  };
+}
+
+async function main() {
+  const shots = process.argv[2];
+  const root = await tempDir('luma-e2e-');
+  await fakeMac(root, ['2024', '2025', '2026']);
+  // A manually installed older panel, to show the "external" state.
+  await writeFiles(path.join(root, 'Users/dev/Library/Application Support/Adobe/CEP/extensions'), { 'LUMAColorPanel/CSXS/manifest.xml': manifest('1.0.4') });
+  const v13 = await colorPackage(root, '1.0.13');
+  const v14 = await colorPackage(root, '1.0.14');
+  const textFill = await makePackage(root, 'textfill', { 'LUMA Text Fill.plugin/Contents/Info.plist': 'x' });
+  const catalogFile = path.join(root, 'catalog.json');
+  await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v13, '1.0.13', textFill)));
+
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: [path.join(__dirname, '..', '..'), '--no-sandbox'],
+    env: { ...process.env, LUMA_FAKE_ROOT: root, LUMA_CATALOG_URL: `file://${catalogFile}`, LUMA_ALLOW_UNSIGNED_CATALOG: '1', LANG: 'ko_KR.UTF-8' },
+  });
+  const page = await app.firstWindow();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.setViewportSize({ width: 880, height: 760 });
+  await page.waitForSelector('.card');
+  await page.selectOption('#language', 'ko');
+  const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
+
+  const card = (name) => page.locator('.card', { has: page.locator('h3', { hasText: name }) });
+  assert.equal(await card('LUMA Color').locator('.badge').textContent(), '수동 설치됨');
+  assert.equal(await card('LUMA Text Fill').locator('.badge').textContent(), '설치 안 됨');
+  assert.equal(await card('Windows only sample').locator('.badge').textContent(), '이 OS 미지원');
+  assert.equal(await page.locator('.chip').count(), 3);
+  await shot('1-initial');
+
+  // Install only into AE 2025 and 2026.
+  await page.locator('.chip', { hasText: '2024' }).locator('input').uncheck();
+  await card('LUMA Color').getByRole('button', { name: '설치(교체)' }).click();
+  await page.waitForSelector('dialog[open]');
+  await shot('2-cep-consent');
+  await page.getByRole('button', { name: '허용하고 설치' }).click();
+  await page.waitForFunction(() => document.querySelector('.toast.success'));
+  assert.equal(await card('LUMA Color').locator('.badge').textContent(), '최신 버전');
+  const plugin = (year) => path.join(root, `Applications/Adobe After Effects ${year}/Plug-ins/LUMA Color.plugin`);
+  assert.ok(!fs.existsSync(plugin('2024')));
+  assert.ok(fs.existsSync(plugin('2025')) && fs.existsSync(plugin('2026')));
+  await shot('3-installed');
+
+  // Publish 1.0.14 and update from the UI.
+  await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v14, '1.0.14', textFill)));
+  await page.getByRole('button', { name: '새로고침' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.badge')].some((b) => b.textContent === '업데이트 있음'));
+  await card('LUMA Color').locator('details summary').click();
+  await shot('4-update-available');
+  await card('LUMA Color').getByRole('button', { name: '업데이트' }).click();
+  await page.waitForFunction(() => document.querySelector('.toast.success'));
+  await page.waitForFunction(() => !document.querySelector('.progress'));
+  assert.match(fs.readFileSync(path.join(root, 'Users/dev/Library/Application Support/Adobe/CEP/extensions/LUMAColorPanel/CSXS/manifest.xml'), 'utf8'), /1\.0\.14/);
+
+  // Uninstall.
+  await card('LUMA Color').getByRole('button', { name: '삭제' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '삭제' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.badge')][0].textContent === '설치 안 됨');
+  assert.ok(!fs.existsSync(plugin('2025')));
+
+  await page.selectOption('#language', 'en');
+  await shot('5-english');
+  await app.close();
+  assert.deepEqual(errors, []);
+  console.log('electron smoke: OK');
+}
+
+main().catch((error) => { console.error(error); process.exit(1); });

@@ -1,0 +1,16 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('luma', {
+  status: (options) => ipcRenderer.invoke('luma:status', options || {}),
+  install: (id, options) => ipcRenderer.invoke('luma:install', { id, ...(options || {}) }),
+  uninstall: (id) => ipcRenderer.invoke('luma:uninstall', { id }),
+  saveSettings: (settings) => ipcRenderer.invoke('luma:settings', settings),
+  open: (url) => ipcRenderer.invoke('luma:open', { url }),
+  revealBackups: () => ipcRenderer.invoke('luma:reveal-backups'),
+  onProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('luma:progress', listener);
+    return () => ipcRenderer.removeListener('luma:progress', listener);
+  },
+});

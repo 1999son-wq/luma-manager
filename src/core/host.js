@@ -1,0 +1,163 @@
+'use strict';
+// Everything that depends on the operating system: where Adobe looks for
+// plug-ins and panels, where the manager keeps its own data, how to detect
+// After Effects, and the few system commands the installer runs.
+//
+// `root` prefixes every system path so tests can build a fake macOS/Windows
+// tree in a temporary folder. In the app it is always ''.
+
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { execFile } = require('node:child_process');
+
+function run(file, args, options = {}) {
+  return new Promise((resolve) => {
+    execFile(file, args, { windowsHide: true, maxBuffer: 8 * 1024 * 1024, ...options }, (error, stdout, stderr) => {
+      resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout: String(stdout), stderr: String(stderr), error });
+    });
+  });
+}
+
+function createHost({ platform = process.platform, home = os.homedir(), env = process.env, root = '', exec = run } = {}) {
+  const key = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : null;
+  const P = platform === 'win32' && process.platform === 'win32' ? path.win32 : path.posix;
+  const sys = (...parts) => (root ? P.join(root, ...parts) : P.join(...parts));
+  const at = (base, ...parts) => (root ? P.join(root, base, ...parts) : P.join(base, ...parts));
+
+  let paths;
+  if (key === 'mac') {
+    paths = {
+      appData: at(home, 'Library/Application Support/LUMA Manager'),
+      systemData: sys('/Library/Application Support/LUMA Manager'),
+      cepExtensions: at(home, 'Library/Application Support/Adobe/CEP/extensions'),
+      aePreferences: at(home, 'Library/Preferences/Adobe/After Effects'),
+      userFilesBase: at(home, 'Library/Application Support'),
+      applications: sys('/Applications'),
+    };
+  } else if (key === 'win') {
+    const appData = env.APPDATA || P.join(home, 'AppData', 'Roaming');
+    paths = {
+      appData: at(appData, 'LUMA Manager'),
+      systemData: at(env.ProgramData || 'C:\\ProgramData', 'LUMA Manager'),
+      cepExtensions: at(appData, 'Adobe', 'CEP', 'extensions'),
+      aePreferences: at(appData, 'Adobe', 'After Effects'),
+      userFilesBase: at(appData),
+      applications: at(env.ProgramFiles || 'C:\\Program Files', 'Adobe'),
+    };
+  } else {
+    paths = null;
+  }
+
+  const listDir = async (dir) => {
+    try { return await fsp.readdir(dir, { withFileTypes: true }); } catch { return []; }
+  };
+
+  // Installed After Effects versions, newest first. `pluginDir` is the folder
+  // that receives native effects for that version.
+  async function findAfterEffects() {
+    if (!paths) return [];
+    const found = [];
+    for (const entry of await listDir(paths.applications)) {
+      if (!entry.isDirectory() || !/^Adobe After Effects/.test(entry.name)) continue;
+      const folder = P.join(paths.applications, entry.name);
+      if (key === 'mac') {
+        const app = (await listDir(folder)).find((child) => child.isDirectory() && /^Adobe After Effects.*\.app$/.test(child.name));
+        if (!app) continue;
+        found.push({ name: entry.name, app: P.join(folder, app.name), pluginDir: P.join(folder, 'Plug-ins') });
+      } else {
+        const support = P.join(folder, 'Support Files');
+        if (!fs.existsSync(P.join(support, 'AfterFX.exe'))) continue;
+        found.push({ name: entry.name, app: P.join(support, 'AfterFX.exe'), pluginDir: P.join(support, 'Plug-ins') });
+      }
+    }
+    return found.sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }));
+  }
+
+  // Per-user AE preference folders ("24.0", "25.0", ...) for ScriptUI panels.
+  async function findScriptPanelDirs() {
+    if (!paths) return [];
+    const dirs = [];
+    for (const entry of await listDir(paths.aePreferences)) {
+      if (!entry.isDirectory() || !/^\d+\.\d+$/.test(entry.name)) continue;
+      dirs.push({ name: entry.name, dir: P.join(paths.aePreferences, entry.name, 'Scripts', 'ScriptUI Panels') });
+    }
+    return dirs.sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }));
+  }
+
+  async function isAfterEffectsRunning() {
+    if (key === 'mac') {
+      const result = await exec('/usr/bin/pgrep', ['-f', '/Adobe After Effects[^/]*\\.app/Contents/MacOS/']);
+      return result.code === 0;
+    }
+    if (key === 'win') {
+      const result = await exec('tasklist', ['/FI', 'IMAGENAME eq AfterFX.exe', '/NH']);
+      return /AfterFX\.exe/i.test(result.stdout);
+    }
+    return false;
+  }
+
+  // Copy a file or folder. On macOS `ditto` keeps resource forks and extended
+  // attributes, which AE effect bundles built with Rez depend on.
+  async function copyTree(source, destination) {
+    if (key === 'mac' && !root) {
+      const result = await exec('/usr/bin/ditto', [source, destination]);
+      if (result.code !== 0) throw new Error(`ditto failed: ${result.stderr.trim()}`);
+      return;
+    }
+    await fsp.cp(source, destination, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  }
+
+  async function extractZip(zip, destination) {
+    await fsp.mkdir(destination, { recursive: true });
+    let result;
+    if (key === 'mac' && !root) result = await exec('/usr/bin/ditto', ['-x', '-k', zip, destination]);
+    else if (key === 'win') result = await exec(P.join(env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', destination]);
+    else result = await exec('unzip', ['-q', zip, '-d', destination]);
+    if (result.code !== 0) throw Object.assign(new Error(`Could not extract package: ${result.stderr.trim()}`), { code: 'PACKAGE_INVALID' });
+  }
+
+  // CEP only loads unsigned panels with PlayerDebugMode=1 for that CSXS version.
+  async function getCepDebugMode(version) {
+    if (root) return null;
+    if (key === 'mac') {
+      const result = await exec('/usr/bin/defaults', ['read', `com.adobe.CSXS.${version}`, 'PlayerDebugMode']);
+      return result.code === 0 ? result.stdout.trim() : null;
+    }
+    if (key === 'win') {
+      const result = await exec('reg', ['query', `HKCU\\Software\\Adobe\\CSXS.${version}`, '/v', 'PlayerDebugMode']);
+      const match = /PlayerDebugMode\s+REG_\w+\s+(\S+)/.exec(result.stdout);
+      return match ? match[1] : null;
+    }
+    return null;
+  }
+
+  async function setCepDebugMode(version, value) {
+    if (root) return;
+    let result;
+    if (key === 'mac') {
+      result = value === null
+        ? await exec('/usr/bin/defaults', ['delete', `com.adobe.CSXS.${version}`, 'PlayerDebugMode'])
+        : await exec('/usr/bin/defaults', ['write', `com.adobe.CSXS.${version}`, 'PlayerDebugMode', '-string', value]);
+    } else if (key === 'win') {
+      result = value === null
+        ? await exec('reg', ['delete', `HKCU\\Software\\Adobe\\CSXS.${version}`, '/v', 'PlayerDebugMode', '/f'])
+        : await exec('reg', ['add', `HKCU\\Software\\Adobe\\CSXS.${version}`, '/v', 'PlayerDebugMode', '/t', 'REG_SZ', '/d', value, '/f']);
+    } else return;
+    if (result.code !== 0 && value !== null) throw new Error(`Could not change CEP setting CSXS.${version}`);
+  }
+
+  // Whether the current user can write into `dir` without administrator rights.
+  async function canWrite(dir) {
+    try { await fsp.access(dir, fs.constants.W_OK); return true; } catch { return false; }
+  }
+
+  return {
+    platform, key, path: P, paths, root, exec,
+    findAfterEffects, findScriptPanelDirs, isAfterEffectsRunning,
+    copyTree, extractZip, getCepDebugMode, setCepDebugMode, canWrite,
+  };
+}
+
+module.exports = { createHost, run };

@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "manager": {
+    "latestVersion": "0.1.0",
+    "downloadUrl": "https://github.com/1999son-wq/luma-releases/releases/latest"
+  },
+  "plugins": [
+    {
+      "id": "luma-color",
+      "name": "LUMA Color",
+      "description": {
+        "ko": "필름 룩, 글로우, VHS 등 44가지 효과를 쌓아 쓰는 컬러 그레이딩 플러그인과 에디터 패널.",
+        "en": "Color grading plug-in with a stackable editor panel: film looks, glow, VHS and 40+ effects.",
+        "ja": "フィルムルック、グロー、VHS など 44 種類のエフェクトを重ねて使えるカラーグレーディングプラグインとエディターパネル。"
+      },
+      "version": "1.0.13",
+      "releaseNotes": {
+        "ko": "부분 렌더 속도 향상: 같은 프레임의 공간 효과 결과를 재사용합니다.",
+        "en": "Faster partial renders: matching requests reuse one full spatial render.",
+        "ja": "部分レンダリングの高速化：同じフレームの空間エフェクト結果を再利用します。"
+      },
+      "platforms": {
+        "mac": {
+          "version": "1.0.13",
+          "url": "https://github.com/1999son-wq/luma-releases/releases/download/luma-color-1.0.13/LUMAColor-AE2024-mac-1.0.13.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "root": "LUMAColor-AE2024-mac-1.0.13",
+          "components": [
+            { "type": "ae-plugin", "source": "LUMA Color.plugin" },
+            {
+              "type": "cep-extension",
+              "source": "LUMAColorPanel",
+              "cepVersions": [11, 12],
+              "versionProbe": { "file": "CSXS/manifest.xml", "pattern": "ExtensionBundleVersion=\"([^\"]+)\"" }
+            }
+          ]
+        },
+        "win": {
+          "version": "1.0.13",
+          "url": "https://github.com/1999son-wq/luma-releases/releases/download/luma-color-1.0.13/LUMAColor-win-x64-1.0.13.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "components": [
+            { "type": "ae-plugin", "source": "LUMAColor.aex" },
+            {
+              "type": "cep-extension",
+              "source": "LUMAColorPanel",
+              "cepVersions": [11, 12],
+              "versionProbe": { "file": "CSXS/manifest.xml", "pattern": "ExtensionBundleVersion=\"([^\"]+)\"" }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "luma-text-fill",
+      "name": "LUMA Text Fill",
+      "description": {
+        "ko": "텍스트·셰이프 레이어 채우기와 획 스택 플러그인.",
+        "en": "Fill and stroke-stack plug-in for text and shape layers.",
+        "ja": "テキスト・シェイプレイヤーの塗りとストロークスタックプラグイン。"
+      },
+      "version": "1.8.0",
+      "platforms": {
+        "mac": {
+          "url": "https://github.com/1999son-wq/luma-releases/releases/download/luma-text-fill-1.8.0/LUMATextFill-mac-1.8.0.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "components": [{ "type": "ae-plugin", "source": "LUMA Text Fill.plugin" }]
+        },
+        "win": {
+          "url": "https://github.com/1999son-wq/luma-releases/releases/download/luma-text-fill-1.8.0/LUMATextFill-win-x64-1.8.0.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "components": [{ "type": "ae-plugin", "source": "LUMA Text Fill.aex" }]
+        }
+      }
+    },
+    {
+      "id": "mykit",
+      "name": "MyKit",
+      "description": {
+        "ko": "클립보드의 이미지·벡터·파일을 After Effects에 바로 붙여넣는 패널 (macOS).",
+        "en": "Paste images, vectors and files from the clipboard straight into After Effects (macOS).",
+        "ja": "クリップボードの画像・ベクター・ファイルを After Effects に直接ペーストするパネル（macOS）。"
+      },
+      "version": "0.1.0",
+      "platforms": {
+        "mac": {
+          "url": "https://github.com/1999son-wq/luma-releases/releases/download/mykit-0.1.0/MyKit-mac-0.1.0.zip",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "root": "MyKit-mac-0.1.0",
+          "components": [
+            { "type": "scriptui-panel", "source": "MyKit Paste.jsx" },
+            { "type": "scriptui-panel", "source": "MyKit_lib.jsxinc" },
+            { "type": "user-files", "source": "clipkit", "dest": "MyKit/bin/clipkit" }
+          ]
+        }
+      }
+    }
+  ]
+}
