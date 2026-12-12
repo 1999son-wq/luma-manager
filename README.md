@@ -69,6 +69,34 @@ node tools/catalog.mjs keygen          # 개인키: ~/.luma-manager/catalog-sign
 git add src/core/trust.js && git commit -m "Add catalog signing key"
 ```
 
+## 한 번에 올리기 (tools/release.mjs)
+
+Mac 터미널에서 이 폴더에 들어가 명령 하나만 실행하면 배포가 끝납니다. 처음 한 번만 `git pull`로 이 스크립트를 받아 두세요. 아래 "플러그인 새 버전 올리기"와 "LUMA Manager 새 버전 올리기"의 수동 절차를 이 스크립트가 대신합니다.
+
+```bash
+cd ~/Documents/Codex/2026-07-18/s/outputs/luma-manager
+NODE=~/.local/node-v26.15.0-darwin-arm64/bin/node
+
+# 플러그인 (이미 카탈로그에 있는 것)
+$NODE tools/release.mjs plugin --id luma-cel-smear --version 0.3.7 \
+  --mac ../luma-packages/LUMACelSmear-mac-0.3.7.zip --win ../luma-packages/LUMACelSmear-win-0.3.7.zip \
+  --notes-ko "변경 내용" --notes-en "What changed"
+
+# LUMA Manager (package.json 버전을 올린 PR 을 merge 하고 빌드가 끝난 뒤)
+$NODE tools/release.mjs manager --version 0.1.6 --notes-ko "변경 내용" --notes-en "What changed"
+```
+
+스크립트가 하는 일:
+1. `../luma-releases`를 GitHub 최신 상태로 맞춥니다. 커밋 안 된 변경이 있으면 멈춥니다.
+2. 패키지를 검사하고 `catalog.json`에 기록합니다(serial +1).
+   - 플러그인: 카탈로그에 적힌 구성 요소가 ZIP 안에 다 있는지 확인합니다.
+   - 매니저: GitHub Actions 빌드 결과물을 받고 Mac 앱의 버전과 서명을 확인합니다. Mac 빌드가 없으면(Mac 서버를 못 받은 경우) 이 Mac에서 빌드할지 묻습니다.
+3. **업로드 확인을 묻고** GitHub Release를 만듭니다. 올라간 파일의 해시를 다시 확인합니다. 파일이 같은 Release가 이미 있으면 그대로 씁니다.
+4. 카탈로그에 서명합니다. 여기서 서명 키 비밀번호를 입력합니다.
+5. PR을 만들고 **merge 확인을 묻습니다**. merge하면 배포된 카탈로그의 서명이 맞는지 확인하고 끝납니다.
+
+`--dry-run`을 붙이면 2단계까지만 하고 `catalog.json`만 바꿉니다. 이때 되돌리려면 `../luma-releases`에서 `git checkout -f main`을 실행합니다. 새 플러그인은 처음 한 번 아래 `add --template` 방식으로 항목을 만든 뒤부터 이 스크립트를 쓸 수 있습니다.
+
 ## 플러그인 새 버전 올리기
 
 1. 플러그인 저장소에서 평소처럼 패키지를 만듭니다. 예를 들어 LUMA Color는 `./package-mac.sh` → `dist/LUMAColor-AE2024-mac-1.0.14.zip`.
