@@ -4,11 +4,15 @@
 const fsp = require('node:fs/promises');
 const crypto = require('node:crypto');
 const { fileURLToPath } = require('node:url');
-const { parseCatalog, isManagerTooOld, buildVersion } = require('./catalog');
+const { parseCatalog, isManagerTooOld, buildVersion, catalogEntries } = require('./catalog');
 const { compare } = require('./version');
 const { listEntries, checkEntries } = require('./zip');
 const { download } = require('./download');
 const { applyOps, rollback, pruneBackups, exists } = require('./ops');
+const { checkSymlinks } = require('./selfupdate');
+
+const AE_TYPES = ['ae-plugin', 'cep-extension', 'scriptui-panel'];
+const touchesAe = (components) => components.some((c) => AE_TYPES.includes(c.type));
 
 function fail(code, message, extra = {}) {
   return Object.assign(new Error(message), { code, ...extra });
@@ -82,7 +86,21 @@ function createManager({
     return catalog;
   }
 
-  const findPlugin = (id) => catalog && catalog.plugins.find((plugin) => plugin.id === id);
+  const findPlugin = (id) => catalogEntries(catalog).find((plugin) => plugin.id === id);
+
+  // Where a standalone app goes. macOS: /Applications when this user may
+  // write there (admins can), otherwise ~/Applications. Windows: the
+  // per-user Programs folder, like other per-user installers.
+  async function appDirs() {
+    if (host.key === 'mac') return [host.paths.applications, host.paths.userApplications];
+    if (host.key === 'win') return [host.paths.userPrograms];
+    return [];
+  }
+  async function appDir() {
+    const [preferred, fallback] = await appDirs();
+    if (!fallback || await host.canWrite(preferred)) return preferred;
+    return fallback;
+  }
 
   async function readProbe(file, pattern) {
     try {
@@ -99,13 +117,16 @@ function createManager({
       case 'cep-extension': return [P.join(host.paths.cepExtensions, name)];
       case 'scriptui-panel': return (await host.findScriptPanelDirs()).map((entry) => P.join(entry.dir, name));
       case 'user-files': return [P.join(host.paths.userFilesBase, ...component.dest.split('/'))];
+      case 'app': return [P.join(await appDir(), name)];
       default: return [];
     }
   }
 
   async function detectExternal(build, aeInstalls) {
     for (const component of build.components) {
-      const dests = await destinations(component, aeInstalls.map((ae) => ae.pluginDir));
+      const dests = component.type === 'app'
+        ? (await appDirs()).map((dir) => P.join(dir, P.basename(component.source)))
+        : await destinations(component, aeInstalls.map((ae) => ae.pluginDir));
       for (const dest of dests) {
         if (!(await exists(dest))) continue;
         if (component.versionProbe) {
@@ -122,7 +143,7 @@ function createManager({
     const state = await readState();
     const aeInstalls = await host.findAfterEffects();
     const plugins = [];
-    for (const plugin of catalog ? catalog.plugins : []) {
+    for (const plugin of catalogEntries(catalog)) {
       const build = plugin.platforms[host.key];
       const installed = state.plugins[plugin.id] || null;
       const entry = {
@@ -130,10 +151,13 @@ function createManager({
         homepage: plugin.homepage, latestVersion: buildVersion(plugin, build), installedVersion: installed ? installed.version : null,
         aeTargets: installed ? installed.aeTargets : null, externalVersion: null,
         needsAfterEffects: Boolean(build && build.components.some((c) => c.type === 'ae-plugin')),
+        // Blocked while After Effects runs (standalone apps are not).
+        touchesAe: Boolean(build && touchesAe(build.components)),
+        isApp: Boolean(build && build.components.some((c) => c.type === 'app')),
         size: build ? build.size : null,
       };
       if (!build) entry.status = 'unavailable';
-      else if (isManagerTooOld(plugin, managerVersion)) entry.status = 'manager-too-old';
+      else if (isManagerTooOld(plugin, managerVersion, build)) entry.status = 'manager-too-old';
       else if (installed) {
         const missing = [];
         for (const component of installed.components) if (!(await exists(component.dest))) missing.push(component.dest);
@@ -148,7 +172,10 @@ function createManager({
     // Installed through the manager but no longer in the catalog.
     for (const [id, installed] of Object.entries(state.plugins)) {
       if (findPlugin(id)) continue;
-      plugins.push({ id, name: installed.name || id, installedVersion: installed.version, status: 'orphaned' });
+      plugins.push({
+        id, name: installed.name || id, installedVersion: installed.version, status: 'orphaned',
+        touchesAe: touchesAe(installed.components), isApp: installed.components.some((c) => c.type === 'app'),
+      });
     }
     return {
       platform: host.key,
@@ -211,12 +238,12 @@ function createManager({
     if (!plugin) throw fail('NOT_FOUND', `Unknown plug-in ${id}`);
     const build = plugin.platforms[host.key];
     if (!build) throw fail('NOT_AVAILABLE', `${id} is not available for this platform`);
-    if (isManagerTooOld(plugin, managerVersion)) throw fail('MANAGER_TOO_OLD', `Update LUMA Manager to ${plugin.minManagerVersion} or later`);
-    if (await host.isAfterEffectsRunning()) throw fail('AE_RUNNING', 'Quit After Effects first');
+    if (isManagerTooOld(plugin, managerVersion, build)) throw fail('MANAGER_TOO_OLD', `Update LUMA Manager to ${plugin.minManagerVersion || 'the latest version'} or later`);
 
     const version = buildVersion(plugin, build);
     const state = await readState();
     const previous = state.plugins[id] || null;
+    await checkNotRunning([...build.components, ...(previous ? previous.components : [])], previous);
     const detected = (await host.findAfterEffects()).map((ae) => ae.pluginDir);
     const needsAe = build.components.some((c) => c.type === 'ae-plugin');
     let targets = aeTargets || (previous && previous.aeTargets) || state.settings.aeTargets || detected;
@@ -242,11 +269,15 @@ function createManager({
     });
 
     onProgress({ phase: 'extract' });
-    checkEntries(await listEntries(zip));
+    const appSources = build.components.filter((c) => c.type === 'app').map((c) => c.source);
+    // Apps (Electron frameworks on macOS) contain symlinks; they are allowed
+    // only inside an app and must point inside it, checked after extraction.
+    const entries = checkEntries(await listEntries(zip), { allowSymlinks: appSources.length > 0 });
     const staging = await fsp.mkdtemp(P.join(host.paths.appData, 'staging-'));
     try {
       await host.extractZip(zip, staging);
       const base = build.root ? P.join(staging, ...build.root.split('/')) : staging;
+      if (entries.some((entry) => entry.isSymlink)) await checkAppLinks(staging, base, appSources);
       const backupBase = P.join(host.paths.appData, 'Backups', id, stamp());
       const ops = [];
       const components = [];
@@ -254,18 +285,36 @@ function createManager({
         const source = P.join(base, ...component.source.split('/'));
         if (!(await exists(source))) throw fail('PACKAGE_INVALID', `Package is missing ${component.source}`);
         for (const dest of await destinations(component, targets)) {
-          ops.push({ kind: 'install', source, dest, backupDir: P.join(backupBase, String(ops.length)), admin: component.type === 'ae-plugin' });
-          components.push({ type: component.type, dest });
+          const op = { kind: 'install', source, dest, backupDir: P.join(backupBase, String(ops.length)), admin: component.type === 'ae-plugin' };
+          if (component.type === 'app') {
+            op.stageDir = P.dirname(dest);
+            await fsp.mkdir(op.stageDir, { recursive: true });
+          }
+          ops.push(op);
+          components.push(component.type === 'app' && component.exe ? { type: 'app', dest, exe: component.exe } : { type: component.type, dest });
         }
       }
+      // Windows: a Start Menu entry for each app that asks for one. Made
+      // after the files are in place; recorded so uninstall removes it.
+      const shortcuts = host.key === 'win'
+        ? build.components.filter((c) => c.type === 'app' && c.shortcut && c.exe).map((c) => {
+          const app = components.find((x) => x.type === 'app' && P.basename(x.dest) === P.basename(c.source));
+          return { type: 'shortcut', dest: P.join(host.paths.startMenu, `${P.basename(c.source)}.lnk`), target: P.join(app.dest, c.exe) };
+        })
+        : [];
+      components.push(...shortcuts.map(({ type, dest }) => ({ type, dest })));
       // Files from the previous install that the new one does not replace
       // (an AE version was deselected, or a component was dropped).
       const newDests = new Set(components.map((c) => c.dest));
       for (const old of previous ? previous.components : []) {
         if (newDests.has(old.dest)) continue;
-        ops.push({ kind: 'remove', dest: old.dest, backupDir: P.join(backupBase, String(ops.length)), admin: old.type === 'ae-plugin' });
+        if (old.type === 'shortcut') ops.push({ kind: 'remove', dest: old.dest, backupDir: P.join(backupBase, String(ops.length)) });
+        else ops.push({ kind: 'remove', dest: old.dest, backupDir: P.join(backupBase, String(ops.length)), admin: old.type === 'ae-plugin' });
       }
       const adminDests = await execute(ops, { action: 'install', pluginId: id, zip, onProgress });
+      const made = [];
+      for (const shortcut of shortcuts) if (await host.createShortcut(shortcut.dest, shortcut.target)) made.push(shortcut.dest);
+      const installedComponents = components.filter((c) => c.type !== 'shortcut' || made.includes(c.dest));
 
       if (cepVersions.length) {
         if (!state.cepPrevious) state.cepPrevious = cepPrevious;
@@ -276,7 +325,7 @@ function createManager({
         version,
         installedAt: new Date().toISOString(),
         aeTargets: needsAe ? targets : [],
-        components: components.map((c) => ({ ...c, admin: adminDests.includes(c.dest) })),
+        components: installedComponents.map((c) => ({ ...c, admin: adminDests.includes(c.dest) })),
       };
       await writeState(state);
       await pruneBackups(host, P.join(host.paths.appData, 'Backups', id));
@@ -288,11 +337,59 @@ function createManager({
     }
   }
 
+  // AE must be closed for anything AE loads; an app must be closed before
+  // its own files are replaced or removed.
+  async function checkNotRunning(components, installed) {
+    if (touchesAe(components) && await host.isAfterEffectsRunning()) throw fail('AE_RUNNING', 'Quit After Effects first');
+    for (const component of installed ? installed.components : []) {
+      if (component.type === 'app' && await host.isAppRunning(component.dest, component.exe)) {
+        throw fail('APP_RUNNING', `Quit ${P.basename(component.dest)} first`);
+      }
+    }
+    for (const component of components) {
+      if (component.type !== 'app' || !component.source) continue;
+      for (const dir of await appDirs()) {
+        const dest = P.join(dir, P.basename(component.source));
+        if (await exists(dest) && await host.isAppRunning(dest, component.exe)) {
+          throw fail('APP_RUNNING', `Quit ${P.basename(dest)} first`);
+        }
+      }
+    }
+  }
+
+  // Every link in the package must sit inside an app component and point
+  // inside that same app (a link that is fine in the staging folder could
+  // escape once the app is copied elsewhere).
+  async function checkAppLinks(staging, base, appSources) {
+    const roots = appSources.map((source) => P.join(base, ...source.split('/')));
+    for (const root of roots) if (await exists(root)) await checkSymlinks(P, root);
+    const walk = async (dir) => {
+      for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+        const full = P.join(dir, entry.name);
+        if (entry.isSymbolicLink()) {
+          if (!roots.some((root) => full.startsWith(root + P.sep))) throw fail('PACKAGE_INVALID', `Link outside an app: ${full}`);
+        } else if (entry.isDirectory()) await walk(full);
+      }
+    };
+    await walk(staging);
+  }
+
+  // Path to open an installed app with.
+  async function appLaunchPath(id) {
+    const state = await readState();
+    const installed = state.plugins[id];
+    const app = installed && installed.components.find((c) => c.type === 'app');
+    if (!app) throw fail('NOT_INSTALLED', `${id} is not an installed app`);
+    const target = host.key === 'win' ? P.join(app.dest, app.exe) : app.dest;
+    if (!(await exists(target))) throw fail('NOT_INSTALLED', `${target} is missing`);
+    return target;
+  }
+
   async function uninstall(id, { onProgress = () => {} } = {}) {
     const state = await readState();
     const installed = state.plugins[id];
     if (!installed) throw fail('NOT_INSTALLED', `${id} is not installed`);
-    if (await host.isAfterEffectsRunning()) throw fail('AE_RUNNING', 'Quit After Effects first');
+    await checkNotRunning(installed.components, installed);
     const backupBase = P.join(host.paths.appData, 'Backups', id, `${stamp()}-removed`);
     const ops = installed.components.map((component, index) => ({
       kind: 'remove', dest: component.dest, backupDir: P.join(backupBase, String(index)), admin: component.type === 'ae-plugin',
@@ -310,7 +407,7 @@ function createManager({
     onProgress({ phase: 'done' });
   }
 
-  return { loadCatalog, getStatus, install, uninstall, saveSettings, readState, getCatalog: () => catalog };
+  return { loadCatalog, getStatus, install, uninstall, saveSettings, readState, appLaunchPath, getCatalog: () => catalog };
 }
 
 module.exports = { createManager };

@@ -38,6 +38,11 @@ tests/           node:test 단위 테스트, tests/e2e Electron 통합 테스트
 | `cep-extension` | `~/Library/Application Support/Adobe/CEP/extensions/` | `%APPDATA%\Adobe\CEP\extensions\` | 사용자 |
 | `scriptui-panel` | `~/Library/Preferences/Adobe/After Effects/<ver>/Scripts/ScriptUI Panels/` | `%APPDATA%\Adobe\After Effects\<ver>\Scripts\ScriptUI Panels\` | 사용자 |
 | `user-files` | `~/Library/Application Support/<dest>` | `%APPDATA%\<dest>` | 사용자 |
+| `app` (별도 프로그램) | `/Applications/` (쓰기 권한이 없으면 `~/Applications/`) | `%LOCALAPPDATA%\Programs\` + 시작 메뉴 바로가기(`shortcut: true`) | 사용자 |
+
+`app` 형식(예: Render Manager)은 After Effects와 상관없는 독립 프로그램입니다. 카탈로그의 `plugins`가 아니라 `apps` 목록에 넣습니다. LUMA Manager 0.1.1 이하는 `plugins` 안의 모르는 형식을 만나면 카탈로그 전체를 거부하지만, `apps` 목록은 무시하기 때문입니다. Windows 항목에는 실행 파일 이름 `exe`가 필요합니다. After Effects가 실행 중이어도 설치할 수 있습니다. 대신 그 프로그램이 실행 중이면 설치·삭제를 막습니다. 패키지 안의 심볼릭 링크는 `app` 안에서, 같은 앱 안을 가리킬 때만 허용합니다(Electron 프레임워크용).
+
+0.1.2부터는 모르는 구성 요소 형식이 있어도 카탈로그 전체를 거부하지 않습니다. 그 항목만 "매니저 업데이트 필요"로 표시합니다.
 
 매니저 데이터(상태, 다운로드, 백업)는 `~/Library/Application Support/LUMA Manager/`(Windows는 `%APPDATA%\LUMA Manager\`)에 둡니다. 관리자 권한으로 설치한 파일의 백업은 `/Library/Application Support/LUMA Manager/Backups/`(Windows는 `%ProgramData%\LUMA Manager\Backups\`)에 둡니다. 백업은 플러그인마다 최근 3개만 남깁니다.
 

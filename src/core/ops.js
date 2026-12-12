@@ -2,7 +2,7 @@
 // File operations with backup and rollback. The same code runs in the app
 // (per-user folders) and in the elevated helper (AE Plug-ins folders).
 //
-//   { kind: 'install', source, dest, backupDir }  replace dest with a copy of source
+//   { kind: 'install', source, dest, backupDir, stageDir? }  replace dest with a copy of source
 //   { kind: 'remove',  dest, backupDir }          move dest into backupDir
 //
 // An existing dest is never deleted: it is moved into backupDir. New files are
@@ -31,7 +31,10 @@ async function applyOne(host, op) {
   if (op.kind === 'install') {
     const parent = P.dirname(op.dest);
     await fsp.mkdir(parent, { recursive: true });
-    const stage = await fsp.mkdtemp(P.join(P.dirname(parent), '.luma-stage-'));
+    // Staged beside the parent so Adobe never scans a half-copied plug-in;
+    // an app is staged in its own folder (the parent of /Applications is
+    // the read-only system root).
+    const stage = await fsp.mkdtemp(P.join(op.stageDir || P.dirname(parent), '.luma-stage-'));
     try {
       await host.copyTree(op.source, P.join(stage, 'payload'));
       if (await exists(op.dest)) {

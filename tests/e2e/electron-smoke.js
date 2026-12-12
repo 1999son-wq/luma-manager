@@ -20,7 +20,7 @@ async function colorPackage(dir, version) {
   });
 }
 
-function catalogFor(pkg, version, textFill) {
+function catalogFor(pkg, version, textFill, app) {
   return {
     schema: 1,
     manager: { latestVersion: '0.2.0', downloadUrl: 'https://example.com/' },
@@ -44,6 +44,12 @@ function catalogFor(pkg, version, textFill) {
         platforms: { win: { url: 'https://example.com/x.zip', sha256: '0'.repeat(64), size: 1, components: [{ type: 'ae-plugin', source: 'x.aex' }] } },
       },
     ],
+    apps: [
+      {
+        id: 'render-manager', name: 'Render Manager', version: '1.6.1',
+        platforms: { mac: { url: app.url, sha256: app.sha256, size: app.size, root: 'RM', components: [{ type: 'app', source: 'Render Manager.app' }] } },
+      },
+    ],
   };
 }
 
@@ -56,8 +62,9 @@ async function main() {
   const v13 = await colorPackage(root, '1.0.13');
   const v14 = await colorPackage(root, '1.0.14');
   const textFill = await makePackage(root, 'textfill', { 'LUMA Text Fill.plugin/Contents/Info.plist': 'x' });
+  const rm = await makePackage(root, 'rm', { 'RM/Render Manager.app/Contents/Info.plist': 'x' });
   const catalogFile = path.join(root, 'catalog.json');
-  await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v13, '1.0.13', textFill)));
+  await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v13, '1.0.13', textFill, rm)));
 
   const app = await electron.launch({
     executablePath: require('electron'),
@@ -94,7 +101,7 @@ async function main() {
   await shot('3-installed');
 
   // Publish 1.0.14 and update from the UI.
-  await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v14, '1.0.14', textFill)));
+  await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v14, '1.0.14', textFill, rm)));
   await page.getByRole('button', { name: '새로고침' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.badge')].some((b) => b.textContent === '업데이트 있음'));
   await card('LUMA Color').locator('details summary').click();
@@ -108,6 +115,12 @@ async function main() {
   await page.locator('dialog[open]').getByRole('button', { name: '삭제' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.badge')][0].textContent === '설치 안 됨');
   assert.ok(!fs.existsSync(plugin('2025')));
+
+  // A standalone app installs into Applications and gets an Open button.
+  await card('Render Manager').getByRole('button', { name: '설치' }).click();
+  await card('Render Manager').getByRole('button', { name: '열기' }).waitFor();
+  assert.ok(fs.existsSync(path.join(root, 'Applications/Render Manager.app/Contents/Info.plist')));
+  await shot('4b-app');
 
   await page.selectOption('#language', 'en');
   await shot('5-english');

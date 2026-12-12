@@ -99,7 +99,7 @@
     // Refresh first so the card already shows the new state when the toast appears.
     await load();
     if (response && response.error) toast(errorText(response.error), 'error');
-    else if (response) toast(fill(t().doneInstall, { name: local(plugin.name), v: plugin.latestVersion }), 'success');
+    else if (response) toast(fill(plugin.isApp && !plugin.touchesAe ? t().doneInstallApp : t().doneInstall, { name: local(plugin.name), v: plugin.latestVersion }), 'success');
     return Boolean(response && !response.error);
   }
 
@@ -119,6 +119,11 @@
     await load();
     if (response.error) toast(errorText(response.error), 'error');
     else toast(fill(t().doneUninstall, { name: local(plugin.name) }), 'success');
+  }
+
+  async function runLaunch(plugin) {
+    const response = await api.launch(plugin.id);
+    if (response.error) toast(errorText(response.error), 'error');
   }
 
   async function runManagerUpdate() {
@@ -214,17 +219,19 @@
 
   function pluginActions(plugin) {
     const s = ui.status;
-    const blocked = Boolean(ui.working) || s.aeRunning;
+    // Standalone apps are not blocked by After Effects running.
+    const blocked = Boolean(ui.working) || (s.aeRunning && plugin.touchesAe !== false);
     const button = (label, kind, onclick) => el('button', { class: kind, type: 'button', disabled: blocked, onclick }, label);
     const uninstall = button(t().uninstall, 'ghost danger', () => runUninstall(plugin));
+    const open = plugin.isApp ? el('button', { class: 'ghost', type: 'button', disabled: Boolean(ui.working), onclick: () => runLaunch(plugin) }, t().openApp) : null;
     switch (plugin.status) {
       case 'not-installed': return [button(t().install, 'primary', () => runInstall(plugin, ui.selectedTargets))];
       case 'external': return [button(t().takeOver, 'primary', () => runInstall(plugin, ui.selectedTargets))];
-      case 'update-available': return [uninstall, button(t().update, 'primary', () => runInstall(plugin, undefined))];
+      case 'update-available': return [uninstall, open, button(t().update, 'primary', () => runInstall(plugin, undefined))];
       case 'broken': return [uninstall, button(t().repair, 'primary', () => runInstall(plugin, undefined))];
       case 'installed': {
         const targetsChanged = plugin.needsAfterEffects && plugin.aeTargets && !sameTargets(plugin.aeTargets, ui.selectedTargets);
-        return [uninstall, targetsChanged
+        return [uninstall, open, targetsChanged
           ? button(t().applyTargets, 'primary', () => runInstall(plugin, ui.selectedTargets))
           : button(t().reinstall, 'ghost', () => runInstall(plugin, undefined))];
       }
@@ -287,7 +294,7 @@
     const updateAllButton = $('update-all');
     updateAllButton.hidden = updates < 2;
     updateAllButton.textContent = fill(t().updateAllCount, { n: updates });
-    updateAllButton.disabled = Boolean(ui.working) || s.aeRunning;
+    updateAllButton.disabled = Boolean(ui.working) || (s.aeRunning && s.plugins.some((p) => p.status === 'update-available' && p.touchesAe !== false));
     $('refresh').disabled = Boolean(ui.working);
     renderBanners();
     renderTargets();

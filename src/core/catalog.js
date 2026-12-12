@@ -9,7 +9,9 @@ const { compare, isValid } = require('./version');
 const { TRUSTED_PUBLIC_KEYS } = require('./trust');
 
 const PLATFORMS = ['mac', 'win'];
-const COMPONENT_TYPES = ['ae-plugin', 'cep-extension', 'scriptui-panel', 'user-files'];
+const COMPONENT_TYPES = ['ae-plugin', 'cep-extension', 'scriptui-panel', 'user-files', 'app'];
+// A file or folder name with nothing that could address another folder.
+const isSafeName = (value) => isSafeRelativePath(value) && !value.includes('/');
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 class CatalogError extends Error {
@@ -37,10 +39,22 @@ function verifySignature(bytes, signatureBase64, keys = TRUSTED_PUBLIC_KEYS) {
   });
 }
 
-function validateComponent(component, where) {
+// Returns false for a component type this version does not know: the build
+// is then marked unsupported (shown as "update LUMA Manager") instead of the
+// whole catalog being rejected.
+function validateComponent(component, where, platform) {
   const fail = (message) => { throw new CatalogError(`${where}: ${message}`); };
-  if (!component || !COMPONENT_TYPES.includes(component.type)) fail(`unknown component type ${component && component.type}`);
+  if (!component || typeof component !== 'object' || typeof component.type !== 'string') fail('invalid component');
   if (!isSafeRelativePath(component.source)) fail('component source must be a safe relative path');
+  if (!COMPONENT_TYPES.includes(component.type)) return false;
+  if (component.type === 'app') {
+    // A standalone application: a .app bundle on macOS, a folder with an
+    // .exe on Windows. Installed per user, never with administrator rights.
+    const name = component.source.split('/').pop();
+    if (platform === 'mac' && !/\.app$/.test(name)) fail('a macOS app component must be an .app bundle');
+    if (platform === 'win' && !(isSafeName(component.exe) && /\.exe$/i.test(component.exe))) fail('a Windows app component needs exe');
+    if (component.shortcut !== undefined && typeof component.shortcut !== 'boolean') fail('shortcut must be true or false');
+  }
   if (component.type === 'cep-extension' && component.cepVersions !== undefined) {
     if (!Array.isArray(component.cepVersions) || !component.cepVersions.every((n) => Number.isInteger(n) && n >= 4 && n <= 30)) {
       fail('cepVersions must be a list of CSXS major versions');
@@ -52,13 +66,12 @@ function validateComponent(component, where) {
     if (!probe || !isSafeRelativePath(probe.file) || typeof probe.pattern !== 'string') fail('versionProbe needs file and pattern');
     try { new RegExp(probe.pattern); } catch { fail('versionProbe pattern is not a valid regular expression'); }
   }
+  return true;
 }
 
-function validateCatalog(catalog, { allowInsecureUrls = false } = {}) {
-  if (!catalog || catalog.schema !== 1) throw new CatalogError('Unsupported catalog schema');
-  if (!Array.isArray(catalog.plugins)) throw new CatalogError('plugins must be a list');
-  const seen = new Set();
-  for (const plugin of catalog.plugins) {
+function validateEntries(list, label, seen, allowInsecureUrls) {
+  if (!Array.isArray(list)) throw new CatalogError(`${label} must be a list`);
+  for (const plugin of list) {
     const where = `plugin ${plugin && plugin.id}`;
     if (!plugin || !ID_PATTERN.test(plugin.id || '')) throw new CatalogError(`${where}: invalid id`);
     if (seen.has(plugin.id)) throw new CatalogError(`${where}: duplicate id`);
@@ -82,9 +95,23 @@ function validateCatalog(catalog, { allowInsecureUrls = false } = {}) {
       if (build.version !== undefined && !isValid(build.version)) throw new CatalogError(`${at}: invalid version`);
       if (build.root !== undefined && !isSafeRelativePath(build.root)) throw new CatalogError(`${at}: invalid root`);
       if (!Array.isArray(build.components) || !build.components.length) throw new CatalogError(`${at}: components missing`);
-      build.components.forEach((component, index) => validateComponent(component, `${at} component ${index}`));
+      const known = build.components.map((component, index) => validateComponent(component, `${at} component ${index}`, platform));
+      // Not enumerable: never written back into a catalog file by the release tool.
+      if (known.includes(false)) Object.defineProperty(build, 'unsupported', { value: true, configurable: true });
     }
   }
+}
+
+// `apps` holds standalone software (component type "app"). It is a separate
+// list because LUMA Manager 0.1.1 and older reject a catalog whose `plugins`
+// contain a type they do not know, and they ignore unknown top-level keys.
+const catalogEntries = (catalog) => (catalog ? [...catalog.plugins, ...(catalog.apps || [])] : []);
+
+function validateCatalog(catalog, { allowInsecureUrls = false } = {}) {
+  if (!catalog || catalog.schema !== 1) throw new CatalogError('Unsupported catalog schema');
+  const seen = new Set();
+  validateEntries(catalog.plugins, 'plugins', seen, allowInsecureUrls);
+  if (catalog.apps !== undefined) validateEntries(catalog.apps, 'apps', seen, allowInsecureUrls);
   if (catalog.serial !== undefined && (!Number.isSafeInteger(catalog.serial) || catalog.serial < 0)) {
     throw new CatalogError('serial must be a non-negative integer');
   }
@@ -125,11 +152,12 @@ function parseCatalog(bytes, signature, { allowUnsigned = false, allowInsecureUr
 // A platform build may lag behind or lead the plug-in's headline version.
 const buildVersion = (plugin, build) => (build && build.version) || plugin.version;
 
-function isManagerTooOld(plugin, managerVersion) {
+function isManagerTooOld(plugin, managerVersion, build) {
+  if (build && build.unsupported) return true;
   return Boolean(plugin.minManagerVersion) && compare(managerVersion, plugin.minManagerVersion) < 0;
 }
 
 module.exports = {
   CatalogError, COMPONENT_TYPES, PLATFORMS,
-  isSafeRelativePath, verifySignature, validateCatalog, parseCatalog, isManagerTooOld, buildVersion,
+  isSafeRelativePath, isSafeName, catalogEntries, verifySignature, validateCatalog, parseCatalog, isManagerTooOld, buildVersion,
 };
