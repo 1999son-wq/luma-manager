@@ -181,7 +181,15 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
 
   // Whether the current user can write into `dir` without administrator rights.
   async function canWrite(dir) {
-    try { await fsp.access(dir, fs.constants.W_OK); return true; } catch { return false; }
+    try { await fsp.access(dir, fs.constants.W_OK); } catch { return false; }
+    if (key !== 'win') return true;
+    // On Windows access() only looks at the read-only attribute, not the
+    // folder's permissions (Program Files passes it), so try for real.
+    try {
+      const probe = await fsp.mkdtemp(P.join(dir, '.luma-probe-'));
+      await fsp.rmdir(probe);
+      return true;
+    } catch { return false; }
   }
 
   return {

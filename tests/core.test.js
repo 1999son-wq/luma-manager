@@ -473,3 +473,18 @@ test('a platform build can carry its own version', async () => {
   assert.equal(entry.status, 'installed');
   assert.equal(entry.installedVersion, '1.0.13');
 });
+
+test('Windows write check tries the folder instead of trusting access()', async () => {
+  const root = await tempDir();
+  const host = createHost({ platform: 'win32', home: root, env: { APPDATA: root, LOCALAPPDATA: root } });
+  const open = path.join(root, 'open');
+  fs.mkdirSync(open);
+  assert.equal(await host.canWrite(open), true);
+  assert.deepEqual(fs.readdirSync(open), []);
+  // Simulate a folder that access() reports writable but refuses new entries.
+  const fsp2 = require('node:fs/promises');
+  const original = fsp2.mkdtemp;
+  fsp2.mkdtemp = async () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); };
+  try { assert.equal(await host.canWrite(open), false); } finally { fsp2.mkdtemp = original; }
+  assert.equal(await host.canWrite(path.join(root, 'missing')), false);
+});
