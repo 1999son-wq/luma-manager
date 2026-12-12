@@ -93,8 +93,8 @@ git add src/core/trust.js && git commit -m "Add catalog signing key"
 
 앱이 직접 받은 파일이라 Mac의 "그래도 열기"나 Windows SmartScreen 경고가 다시 뜨지 않습니다. Mac에서 DMG 안에서 실행 중이거나 응용 프로그램 폴더로 옮기지 않은 경우에는 앱 안에서 업데이트할 수 없습니다. 이때는 그 이유와 다운로드 링크만 보여 줍니다.
 
-1. `package.json`의 `version`을 올리고 merge합니다.
-2. Actions에서 **Run workflow**로 빌드하고, 결과물(Artifacts)을 받습니다.
+1. `package.json`의 `version`을 올리고 merge합니다. 새 버전이면 빌드가 자동으로 시작되고, 성공하면 `v<버전>` 태그가 붙습니다.
+2. 빌드가 끝나면 결과물(Artifacts)을 받습니다.
 3. 결과물을 `luma-releases`의 Release에 올립니다. Mac은 `.zip`(자체 업데이트용)과 `.dmg`(처음 설치용)를, Windows는 `.exe`를 올립니다.
 4. 카탈로그에 등록하고 서명합니다.
    ```bash
@@ -125,7 +125,7 @@ LUMA_CATALOG_URL=file:///path/catalog.json LUMA_ALLOW_UNSIGNED_CATALOG=1 npm sta
 
 ## 앱 빌드
 
-`v*` 태그를 푸시하면 GitHub Actions가 Mac(`.dmg`, universal)과 Windows(`.exe` 설치 파일)를 빌드합니다. 결과물은 Actions 아티팩트로 올라갑니다. 로컬 빌드는 `npm run dist:mac` / `npm run dist:win`입니다.
+main에 들어온 `package.json` 버전에 아직 `v<버전>` 태그가 없으면 GitHub Actions가 Mac(`.dmg`·`.zip`, universal)과 Windows(`.exe` 설치 파일)를 빌드합니다. 둘 다 성공하면 그 커밋에 `v<버전>` 태그를 붙입니다. 버전을 올리지 않은 merge는 테스트만 돌고, 같은 버전을 다시 빌드하려면 Actions에서 **Run workflow**를 누릅니다. 결과물은 Actions 아티팩트로 올라갑니다. 로컬 빌드는 `npm run dist:mac` / `npm run dist:win`입니다.
 
 ### 서명 없이 배포 (현재 방식)
 

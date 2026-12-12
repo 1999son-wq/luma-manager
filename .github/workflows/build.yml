@@ -8,7 +8,13 @@ on:
   # Rebuild the installers from the Actions tab without a new tag.
   workflow_dispatch:
 
-# The build only reads the repository; nothing here publishes or pushes.
+# Installers are built when:
+# - main gets a package.json version that has no v<version> tag yet (the
+#   tag is then created after both builds succeed), or
+# - a v* tag is pushed, or Run workflow is pressed.
+#
+# Only the final tag job may write (it creates the tag); everything else
+# reads the repository.
 permissions:
   contents: read
 
@@ -24,9 +30,33 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y xvfb && npx playwright install-deps chromium >/dev/null
       - run: npm run test:e2e
 
+  # On main: is package.json's version new (no v<version> tag yet)?
+  version:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      new: ${{ steps.check.outputs.new }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: check
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "v$version is already tagged; no build."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+            echo "v$version is new; building installers."
+          fi
+
   package:
-    needs: test
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [test, version]
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' ||
+       needs.version.outputs.new == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -73,3 +103,18 @@ jobs:
             dist/*.dmg
             dist/*.zip
             dist/*.exe
+
+  # Record the release: tag the commit that was built as v<version>.
+  tag:
+    needs: [version, package]
+    if: needs.version.outputs.new == 'true' && needs.package.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
