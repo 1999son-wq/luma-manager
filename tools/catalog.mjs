@@ -7,6 +7,7 @@
 //
 //   node tools/catalog.mjs add --catalog FILE --plugin ID --platform mac|win
 //       --version X.Y.Z --zip FILE --url HTTPS_URL [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
+//       [--template FILE]   (where to take a new plug-in's entry from; default catalog/catalog.example.json)
 //       Record one built package: checks the ZIP, finds its top folder,
 //       makes sure every component listed for the plug-in is inside, and
 //       writes url, sha256, size and version for that platform.
@@ -75,8 +76,23 @@ async function add(opts) {
   if (!['mac', 'win'].includes(platform)) die('--platform must be mac or win');
   if (!isValid(version)) die(`invalid version ${version}`);
   const catalog = readJson(catalogFile);
-  const plugin = catalog.plugins.find((p) => p.id === id) || die(`plug-in ${id} is not in the catalog. Add its entry (name, components) first.`);
-  const build = plugin.platforms[platform] || die(`${id} has no ${platform} entry. Add its components first.`);
+  let plugin = catalog.plugins.find((p) => p.id === id);
+  // First release of a plug-in or platform: take name, description and
+  // components from the template (catalog/catalog.example.json by default).
+  const template = () => {
+    const file = opts.template || path.join(here, '..', 'catalog', 'catalog.example.json');
+    const entry = readJson(file).plugins.find((p) => p.id === id) || die(`${id} is not in the catalog or in ${file}. Add its entry (name, components) first.`);
+    if (!entry.platforms[platform]) die(`${id} has no ${platform} entry in ${file}.`);
+    return structuredClone(entry);
+  };
+  if (!plugin) {
+    plugin = template();
+    plugin.platforms = { [platform]: plugin.platforms[platform] };
+    catalog.plugins.push(plugin);
+    console.log(`Added ${id} to the catalog from the template.`);
+  }
+  if (!plugin.platforms[platform]) plugin.platforms[platform] = template().platforms[platform];
+  const build = plugin.platforms[platform];
 
   const entries = checkEntries(await listEntries(zip)).filter((e) => !e.name.startsWith('__MACOSX/'));
   const tops = new Set(entries.map((e) => e.name.split('/')[0]));
