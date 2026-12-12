@@ -168,6 +168,13 @@ function createWindow() {
     minHeight: 480,
     title: 'LUMA Manager',
     backgroundColor: '#17181b',
+    // One top bar: the window controls sit inside the app's own header.
+    // macOS keeps its traffic lights at the left; Windows draws
+    // minimise / maximise / close over the right end in the app's colours.
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform === 'darwin'
+      ? { trafficLightPosition: { x: 18, y: 18 } }
+      : { titleBarOverlay: { color: '#17181b', symbolColor: '#e8e9ec', height: 51 } }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

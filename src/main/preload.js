@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('luma', {
+  platform: process.platform,
   status: (options) => ipcRenderer.invoke('luma:status', options || {}),
   install: (id, options) => ipcRenderer.invoke('luma:install', { id, ...(options || {}) }),
   uninstall: (id) => ipcRenderer.invoke('luma:uninstall', { id }),
