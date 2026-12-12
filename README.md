@@ -102,9 +102,20 @@ LUMA_CATALOG_URL=file:///path/catalog.json LUMA_ALLOW_UNSIGNED_CATALOG=1 npm sta
 
 `v*` 태그를 푸시하면 GitHub Actions가 Mac(`.dmg`, universal)과 Windows(`.exe` 설치 파일)를 빌드합니다. 결과물은 Actions 아티팩트로 올라갑니다. 로컬 빌드는 `npm run dist:mac` / `npm run dist:win`입니다.
 
-**고객 배포 전에 필요한 것:** 서명이 없으면 macOS는 "확인되지 않은 개발자"로, Windows는 SmartScreen으로 실행을 막습니다.
-- macOS: Apple Developer ID 인증서 + 공증. Secrets에 `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`를 넣습니다.
-- Windows: 코드 서명 인증서. `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`를 넣습니다.
+### 서명 없이 배포 (현재 방식)
+
+인증서 없이 배포합니다. Mac 앱은 임시 서명(ad-hoc)만 해서, 처음 실행할 때 고객이 한 번 허용해야 합니다.
+
+| OS | 고객이 보는 것 | 여는 방법 |
+|---|---|---|
+| macOS | "Apple에서 악성 소프트웨어가 없음을 확인할 수 없습니다" | 시스템 설정 → 개인정보 보호 및 보안 → **그래도 열기** |
+| Windows | "Windows의 PC 보호" (SmartScreen) | **추가 정보** → **실행** |
+
+고객용 안내는 `luma-releases` 저장소의 `INSTALL.md`에 있습니다. 새 버전 매니저를 낼 때는 Windows 설치 파일을 [Microsoft 파일 제출](https://www.microsoft.com/en-us/wdsi/filesubmission)에 "Software developer"로 올리면 SmartScreen 경고가 줄어들 수 있습니다(보장되지는 않습니다).
+
+나중에 서명하려면 아래 Secrets만 추가하면 되고, 워크플로는 그대로 둡니다.
+- macOS (Apple Developer Program, 연 99달러): `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
+- Windows: `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`. 무료로는 매니저를 오픈소스로 공개하고 SignPath Foundation에 신청하는 방법이 있습니다.
 
 ## 아직 안 된 것
 

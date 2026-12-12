@@ -96,9 +96,10 @@
     }
     ui.working = null;
     delete ui.progress[plugin.id];
+    // Refresh first so the card already shows the new state when the toast appears.
+    await load();
     if (response && response.error) toast(errorText(response.error), 'error');
     else if (response) toast(fill(t().doneInstall, { name: local(plugin.name), v: plugin.latestVersion }), 'success');
-    await load();
     return Boolean(response && !response.error);
   }
 
@@ -115,9 +116,9 @@
     const response = await api.uninstall(plugin.id);
     ui.working = null;
     delete ui.progress[plugin.id];
+    await load();
     if (response.error) toast(errorText(response.error), 'error');
     else toast(fill(t().doneUninstall, { name: local(plugin.name) }), 'success');
-    await load();
   }
 
   async function updateAll() {
