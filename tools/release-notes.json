@@ -1,0 +1,16 @@
+{
+  "manager": {
+    "0.2.2": {
+      "ko": "서명된 CEP 패널은 디버그 모드(PlayerDebugMode) 동의 없이 설치합니다. 서명 없는 패널이 남지 않으면 디버그 모드를 다시 끕니다.",
+      "en": "Signed CEP panels install without asking to enable PlayerDebugMode, and it is turned off again once no unsigned panel is left.",
+      "ja": "署名済みの CEP パネルは PlayerDebugMode の確認なしでインストールされます。未署名パネルがなくなると再びオフにします。"
+    }
+  },
+  "mykit": {
+    "0.4.0": {
+      "ko": "LUMA Toolkit이 새 패널로 바뀌었습니다. 크기를 바꾸거나 타임라인 옆에 붙여 쓸 수 있고, 레이아웃 탭에 Resizer가 들어갔으며 그래프가 좋아졌습니다. 서명된 패널이라 디버그 모드가 필요 없습니다.",
+      "en": "LUMA Toolkit is a new panel: resize it or dock it beside the timeline, Resizer in the Layout tab, and an improved graph. It is signed, so PlayerDebugMode is not needed.",
+      "ja": "LUMA Toolkit が新しいパネルになりました。サイズ変更やタイムライン横へのドッキングができ、レイアウトタブに Resizer が入り、グラフが改善されました。署名済みなので PlayerDebugMode は不要です。"
+    }
+  }
+}

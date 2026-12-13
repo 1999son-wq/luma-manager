@@ -125,6 +125,21 @@ $NODE tools/release.mjs plugin --id mykit --version 0.4.0 \
   --notes-ko "변경 내용" --notes-en "What changed" --notes-ja "変更内容"
 ```
 
+### 전부 한 번에 (tools/release-all.sh)
+
+매니저와 서명된 패널이 든 플러그인 세 개를 순서대로 한 번에 배포합니다: LUMA Manager → LUMA Toolkit(`../mykit`) → LUMA Color(`../luma-color`) → LUMA Particles(`../luma-particles`). 네 저장소가 이 폴더 옆에 있어야 합니다(`--base`로 바꿀 수 있음).
+
+```bash
+./tools/release-all.sh
+```
+
+1. 네 저장소가 main이고 커밋 안 된 변경이 없는지 확인한 뒤 최신으로 받습니다.
+2. 배포된 카탈로그와 비교해 할 일을 보여 줍니다. 이미 배포된 버전은 건너뜁니다.
+3. **한 번** 진행 여부(`y`), 카탈로그 서명 키 비밀번호, ZXP 인증서 비밀번호를 묻습니다. 그다음에는 묻지 않습니다(각 단계를 `--yes`로 실행).
+4. 차례로 배포합니다. 중간에 멈추면 원인을 고치고 다시 실행하세요. 끝난 단계는 건너뛰고 이어서 합니다.
+
+빌드·서명 경로는 `~/.luma-release.env`(luma-color README 참고)에서 읽습니다. 릴리스 노트는 매니저와 Toolkit은 `tools/release-notes.json`, Color와 Particles는 각 저장소의 `packaging/release-notes.json`에 버전별로 적습니다. 노트가 없으면 아무것도 올리기 전에 멈춥니다.
+
 스크립트가 하는 일:
 1. `../luma-releases`를 GitHub 최신 상태로 맞춥니다. 커밋 안 된 변경이 있으면 멈춥니다.
 2. 패키지를 검사하고 `catalog.json`에 기록합니다(serial +1).
