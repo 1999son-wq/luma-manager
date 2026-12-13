@@ -51,3 +51,14 @@ export async function servePackage(db, env, request, objectKey) {
     },
   });
 }
+
+// The download level of every plug-in (its newest package), so the app can
+// group its list. Public: it is the same information the store page shows.
+// 'none' is the old name of 'free'.
+export async function planLevels(db) {
+  const { results } = await db.prepare(`SELECT plugin_id, requires FROM packages p
+    WHERE created_at = (SELECT MAX(created_at) FROM packages WHERE plugin_id = p.plugin_id)`).all();
+  const plugins = {};
+  for (const row of results || []) plugins[row.plugin_id] = row.requires === 'none' ? 'free' : row.requires;
+  return { plugins };
+}

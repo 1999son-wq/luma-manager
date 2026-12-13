@@ -453,6 +453,11 @@ test('packages: free, license and paid levels; a token from another server is re
   srv.env.TEST_KEYS_GET_PRO = '1';
   assert.equal((await download(srv, 'luma-pro/pro-2.zip', { token })).status, 200);
   delete srv.env.TEST_KEYS_GET_PRO;
+  // The app groups its list by these levels (newest package of each plug-in).
+  const plans = (await srv.call('GET', '/v1/plans')).body.plugins;
+  assert.equal(plans['luma-pro'], 'pro');
+  assert.ok(Object.values(plans).every((level) => ['free', 'license', 'pro'].includes(level)));
+  assert.ok(Object.values(plans).some((level) => level !== 'pro'));
 
   const other = await server();
   const foreign = (await other.call('POST', '/v1/activate', { key: (await other.call('POST', '/v1/licenses/test', {})).body.key, ...device(1) })).body.token;

@@ -218,6 +218,20 @@ function createLicenseClient({
     return call('GET', '/v1/legal');
   }
 
+  // Download level of each plug-in, for grouping the list. Not needed to
+  // install anything: on failure the list is simply not grouped.
+  async function plans() {
+    if (!enabled) return { plugins: {} };
+    const result = await call('GET', '/v1/plans');
+    const plugins = {};
+    if (result && result.plugins && typeof result.plugins === 'object') {
+      for (const [id, level] of Object.entries(result.plugins)) {
+        if (typeof id === 'string' && ['free', 'license', 'pro'].includes(level)) plugins[id] = level;
+      }
+    }
+    return { plugins };
+  }
+
   async function deactivate(activationId) {
     const data = await load();
     const key = data ? data.key : null;
@@ -293,7 +307,7 @@ function createLicenseClient({
     };
   }
 
-  return { enabled, status, activate, downloadHeaders, summary, legal, generateTestKey, deactivate, freeAndActivate, startCheckout, claimPurchase, verifyToken, getDeviceId };
+  return { enabled, status, activate, downloadHeaders, summary, legal, plans, generateTestKey, deactivate, freeAndActivate, startCheckout, claimPurchase, verifyToken, getDeviceId };
 }
 
 // Same rules as the server: case, spaces and dashes do not matter.
