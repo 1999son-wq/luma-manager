@@ -1,7 +1,7 @@
 {
   "name": "luma-manager",
   "productName": "LUMA Manager",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Install and update LUMA plug-ins for After Effects",
   "private": true,
   "main": "src/main/main.js",
