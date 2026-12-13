@@ -122,6 +122,7 @@ function validateShape(request) {
   }
   if (typeof request.catalog !== 'string' || typeof request.signature !== 'string') throw refuse('Catalog missing');
   if (request.action === 'install' && typeof request.zip !== 'string') throw refuse('Package missing');
+  if (request.version !== undefined && (typeof request.version !== 'string' || request.version.length > 40)) throw refuse('Invalid version');
 }
 
 async function runRequest(host, request, { keys } = {}) {
@@ -129,8 +130,13 @@ async function runRequest(host, request, { keys } = {}) {
   validateShape(request);
   const catalog = parseCatalog(Buffer.from(request.catalog, 'base64'), request.signature, { keys });
   const plugin = catalog.plugins.find((p) => p.id === request.pluginId);
-  const build = plugin && plugin.platforms[host.key];
-  if (!build) throw refuse('Plug-in is not in the signed catalog for this platform');
+  const latest = plugin && plugin.platforms[host.key];
+  if (!latest) throw refuse('Plug-in is not in the signed catalog for this platform');
+  // An earlier version ("other versions") must also be in the signed catalog.
+  const build = request.version === undefined || request.version === (latest.version || plugin.version)
+    ? latest
+    : (latest.previous || []).find((b) => b.version === request.version);
+  if (!build) throw refuse('That version is not in the signed catalog');
   const components = build.components.filter((c) => c.type === 'ae-plugin');
   const allowedNames = new Set(components.map((c) => P.basename(c.source)));
 
@@ -176,7 +182,8 @@ async function runRequest(host, request, { keys } = {}) {
     }
     ops.forEach((op, index) => { op.backupDir = P.join(backupBase, String(index)); });
     await applyOps(host, ops);
-    await pruneBackups(host, backups);
+    // Old files are kept only until the change has gone through.
+    await pruneBackups(host, backups, 0);
     return { dests: ops.filter((op) => op.kind === 'install').map((op) => op.dest), skipped };
   } finally {
     await fsp.rm(work, { recursive: true, force: true });

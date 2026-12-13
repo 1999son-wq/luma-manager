@@ -4,7 +4,7 @@ LUMA 플러그인(LUMA Color, LUMA Text Fill, MyKit …)을 한 곳에서 설치
 
 - 설치된 After Effects 버전을 찾아서 원하는 버전에만 설치합니다.
 - 업데이트가 나오면 표시합니다. 업데이트는 플러그인별로 하거나 한 번에 모두 할 수 있습니다.
-- 기존 파일은 지우지 않고 백업 폴더로 옮깁니다. 중간에 실패하면 이전 상태로 되돌립니다.
+- 바꾸는 동안에만 기존 파일을 임시 보관했다가, 중간에 실패하면 이전 상태로 되돌립니다. 끝나면 임시 보관본은 지웁니다.
 - 매니저 없이 수동으로 설치된 버전도 인식합니다. 삭제된 파일은 "복구"할 수 있습니다.
 - UI는 한국어, English, 日本語를 지원합니다.
 
@@ -48,7 +48,7 @@ Windows의 After Effects는 `C:\Program Files\Adobe` 밖(다른 드라이브, �
 
 0.1.2부터는 모르는 구성 요소 형식이 있어도 카탈로그 전체를 거부하지 않습니다. 그 항목만 "매니저 업데이트 필요"로 표시합니다.
 
-매니저 데이터(상태, 다운로드, 백업)는 `~/Library/Application Support/LUMA Manager/`(Windows는 `%APPDATA%\LUMA Manager\`)에 둡니다. 관리자 권한으로 설치한 파일의 백업은 `/Library/Application Support/LUMA Manager/Backups/`(Windows는 `%ProgramData%\LUMA Manager\Backups\`)에 둡니다. 백업은 플러그인마다 최근 3개만 남깁니다.
+매니저 데이터(상태, 다운로드)는 `~/Library/Application Support/LUMA Manager/`(Windows는 `%APPDATA%\LUMA Manager\`)에 둡니다. 설치 중 임시 보관본은 `Backups/`(관리자 권한 파일은 `/Library/Application Support/LUMA Manager/Backups/`, Windows는 `%ProgramData%\LUMA Manager\Backups\`)에 잠깐 두었다가 작업이 끝나면 지웁니다.
 
 CEP 패널이 미서명이면 설치 전에 사용자 동의를 받고 `PlayerDebugMode`를 켭니다. LUMA 플러그인을 모두 삭제하면 원래 값으로 되돌립니다. Gatekeeper나 격리(quarantine) 속성은 건드리지 않습니다.
 
