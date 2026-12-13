@@ -177,7 +177,7 @@ function createManager({
 
   async function getStatus() {
     const state = await readState();
-    const aeInstalls = await host.findAfterEffects();
+    const aeInstalls = await findAfterEffects(state);
     const plugins = [];
     for (const plugin of catalogEntries(catalog)) {
       const build = plugin.platforms[host.key];
@@ -219,11 +219,45 @@ function createManager({
       latestManager: catalog && catalog.manager ? catalog.manager : null,
       catalogError,
       catalogNotice,
-      aeInstalls: aeInstalls.map(({ name, pluginDir }) => ({ name, pluginDir })),
+      aeInstalls: aeInstalls.map(({ name, pluginDir, custom }) => ({ name, pluginDir, custom: Boolean(custom) })),
       aeRunning: await host.isAfterEffectsRunning(),
       settings: state.settings,
       plugins,
     };
+  }
+
+  // Found automatically, plus folders the user picked (settings.aeFolders).
+  const findAfterEffects = (state) => host.findAfterEffects({ extraFolders: state.settings.aeFolders || [] });
+
+  // A folder the user picked in the system folder dialog when AE was not
+  // found. Custom folders must be writable by the user: the administrator
+  // helper only writes into AE folders it can verify itself (on macOS:
+  // owned by root and holding Adobe's signed app; never on Windows, where
+  // an admin-only AE is listed in the registry and found without this).
+  async function addAeFolder(folder) {
+    const ae = await host.inspectAfterEffectsFolder(String(folder));
+    if (!ae) throw fail('AE_FOLDER_INVALID', `No After Effects in ${folder}`);
+    const state = await readState();
+    const same = (a, b) => (host.key === 'win' ? a.toLowerCase() === b.toLowerCase() : a === b);
+    const known = (await findAfterEffects(state)).find((x) => same(x.pluginDir, ae.pluginDir));
+    if (known) return { name: known.name, pluginDir: known.pluginDir, custom: Boolean(known.custom), added: false };
+    if (host.key === 'win' && !(await host.canWrite(ae.pluginDir))) {
+      throw fail('AE_FOLDER_NEEDS_ADMIN', `${ae.pluginDir} needs administrator rights`);
+    }
+    state.settings.aeFolders = [...(state.settings.aeFolders || []), ae.pluginDir];
+    if (Array.isArray(state.settings.aeTargets)) state.settings.aeTargets = [...state.settings.aeTargets, ae.pluginDir];
+    await writeState(state);
+    return { name: ae.name, pluginDir: ae.pluginDir, custom: true, added: true };
+  }
+
+  // Forget a picked folder. Plug-ins already installed there stay.
+  async function removeAeFolder(pluginDir) {
+    const state = await readState();
+    const keep = (dir) => dir !== pluginDir;
+    state.settings.aeFolders = (state.settings.aeFolders || []).filter(keep);
+    if (Array.isArray(state.settings.aeTargets)) state.settings.aeTargets = state.settings.aeTargets.filter(keep);
+    await writeState(state);
+    return state.settings;
   }
 
   async function saveSettings(settings) {
@@ -281,7 +315,7 @@ function createManager({
     const state = await readState();
     const previous = state.plugins[id] || null;
     await checkNotRunning([...build.components, ...(previous ? previous.components : [])], previous);
-    const detected = (await host.findAfterEffects()).map((ae) => ae.pluginDir);
+    const detected = (await findAfterEffects(state)).map((ae) => ae.pluginDir);
     const needsAe = build.components.some((c) => c.type === 'ae-plugin');
     let targets = aeTargets || (previous && previous.aeTargets) || state.settings.aeTargets || detected;
     targets = targets.filter((dir) => detected.includes(dir));
@@ -444,7 +478,7 @@ function createManager({
     onProgress({ phase: 'done' });
   }
 
-  return { loadCatalog, getStatus, install, uninstall, saveSettings, readState, appLaunchPath, getCatalog: () => catalog };
+  return { loadCatalog, getStatus, install, uninstall, saveSettings, addAeFolder, removeAeFolder, readState, appLaunchPath, getCatalog: () => catalog };
 }
 
 module.exports = { createManager };

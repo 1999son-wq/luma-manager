@@ -61,38 +61,71 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
   };
 
   // Installed After Effects versions, newest first. `pluginDir` is the folder
-  // that receives native effects for that version.
-  async function findAfterEffects() {
+  // that receives native effects for that version. `extraFolders` are
+  // folders the user picked themselves (settings.aeFolders); those entries
+  // carry `custom: true`.
+  async function findAfterEffects({ extraFolders = [] } = {}) {
     if (!paths) return [];
     const found = [];
+    const seen = new Set();
+    const add = (ae, custom = false) => {
+      const id = key === 'win' ? ae.pluginDir.toLowerCase() : ae.pluginDir;
+      if (seen.has(id)) return;
+      seen.add(id);
+      found.push(custom ? { ...ae, custom: true } : ae);
+    };
     for (const entry of await listDir(paths.applications)) {
       if (!entry.isDirectory() || !/^Adobe After Effects/.test(entry.name)) continue;
-      const folder = P.join(paths.applications, entry.name);
-      if (key === 'mac') {
-        const app = (await listDir(folder)).find((child) => child.isDirectory() && /^Adobe After Effects.*\.app$/.test(child.name));
-        if (!app) continue;
-        found.push({ name: entry.name, app: P.join(folder, app.name), pluginDir: P.join(folder, 'Plug-ins') });
-      } else {
-        const support = P.join(folder, 'Support Files');
-        if (!fs.existsSync(P.join(support, 'AfterFX.exe'))) continue;
-        found.push({ name: entry.name, app: P.join(support, 'AfterFX.exe'), pluginDir: P.join(support, 'Plug-ins') });
-      }
+      const ae = await afterEffectsAt(P.join(paths.applications, entry.name));
+      if (ae) add(ae);
     }
     // Creative Cloud can install AE anywhere (another drive, a custom
     // folder). Each version records its Plug-ins folder in HKLM, which only
     // administrators can write.
     if (key === 'win') {
-      const seen = new Set(found.map((ae) => ae.pluginDir.toLowerCase()));
       for (const pluginDir of await registryPluginDirs()) {
-        const support = P.dirname(pluginDir);
-        const pluginDirNormal = P.join(support, 'Plug-ins');
-        if (seen.has(pluginDirNormal.toLowerCase())) continue;
-        if (!fs.existsSync(P.join(support, 'AfterFX.exe'))) continue;
-        seen.add(pluginDirNormal.toLowerCase());
-        found.push({ name: P.basename(P.dirname(support)), app: P.join(support, 'AfterFX.exe'), pluginDir: pluginDirNormal });
+        const ae = await afterEffectsAt(P.dirname(P.dirname(pluginDir)));
+        if (ae) add(ae);
       }
     }
+    for (const folder of extraFolders) {
+      const ae = typeof folder === 'string' && P.isAbsolute(folder) ? await inspectAfterEffectsFolder(folder) : null;
+      if (ae) add(ae, true);
+    }
     return found.sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }));
+  }
+
+  // The AE install whose top folder ("Adobe After Effects 2025") is `folder`.
+  async function afterEffectsAt(folder) {
+    if (key === 'mac') {
+      const app = (await listDir(folder)).find((child) => child.isDirectory() && /^Adobe After Effects.*\.app$/.test(child.name));
+      return app ? { name: P.basename(folder), app: P.join(folder, app.name), pluginDir: P.join(folder, 'Plug-ins') } : null;
+    }
+    if (key === 'win') {
+      const support = P.join(folder, 'Support Files');
+      if (!fs.existsSync(P.join(support, 'AfterFX.exe'))) return null;
+      return { name: P.basename(folder), app: P.join(support, 'AfterFX.exe'), pluginDir: P.join(support, 'Plug-ins') };
+    }
+    return null;
+  }
+
+  // A folder the user picked: the AE top folder, or (where they went one
+  // level too deep) its Plug-ins / Support Files folder or the .app itself.
+  // The Plug-ins folder must already exist; nothing is created for a guess.
+  async function inspectAfterEffectsFolder(folder) {
+    const resolved = P.resolve(folder).replace(/[\\/]+$/, '') || P.resolve(folder);
+    const base = P.basename(resolved).toLowerCase();
+    const candidates = [resolved];
+    if (base === 'plug-ins' || base === 'support files' || base.endsWith('.app')) candidates.push(P.dirname(resolved));
+    if (key === 'win' && base === 'plug-ins') candidates.push(P.dirname(P.dirname(resolved)));
+    for (const candidate of candidates) {
+      const ae = await afterEffectsAt(candidate);
+      if (!ae) continue;
+      try {
+        if ((await fsp.stat(ae.pluginDir)).isDirectory()) return ae;
+      } catch { /* no Plug-ins folder */ }
+    }
+    return null;
   }
 
   // PluginInstallPath of every AE version under HKLM\SOFTWARE\Adobe\After Effects.
@@ -218,7 +251,7 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
 
   return {
     platform, key, path: P, paths, root, exec,
-    findAfterEffects, findScriptPanelDirs, isAfterEffectsRunning, isAppRunning, createShortcut,
+    findAfterEffects, inspectAfterEffectsFolder, findScriptPanelDirs, isAfterEffectsRunning, isAppRunning, createShortcut,
     copyTree, extractZip, getCepDebugMode, setCepDebugMode, canWrite,
   };
 }

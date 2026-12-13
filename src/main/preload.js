@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('luma', {
   launch: (id) => ipcRenderer.invoke('luma:launch', { id }),
   updateManager: () => ipcRenderer.invoke('luma:self-update'),
   saveSettings: (settings) => ipcRenderer.invoke('luma:settings', settings),
+  pickAeFolder: (title) => ipcRenderer.invoke('luma:pick-ae-folder', { title }),
+  removeAeFolder: (pluginDir) => ipcRenderer.invoke('luma:remove-ae-folder', { pluginDir }),
   open: (url) => ipcRenderer.invoke('luma:open', { url }),
   revealBackups: () => ipcRenderer.invoke('luma:reveal-backups'),
   copyReport: (locale) => ipcRenderer.invoke('luma:report', { locale }),

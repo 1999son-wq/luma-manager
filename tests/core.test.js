@@ -609,3 +609,86 @@ test('Windows finds After Effects outside Program Files through the registry', a
 
   assert.deepEqual(parseRegistryValues('    PluginInstallPath    REG_EXPAND_SZ    C:\\A B\\Plug-ins\\\r\n    Other    REG_SZ    x', 'PluginInstallPath'), ['C:\\A B\\Plug-ins\\']);
 });
+
+// When AE is not found where Adobe puts it, the user can point at its folder.
+test('a folder the user picks is checked, listed and installed into', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, []);
+  const top = path.join(root, 'Volumes/Work/Adobe After Effects 2025');
+  await fsp.mkdir(path.join(top, 'Adobe After Effects 2025.app/Contents'), { recursive: true });
+  await fsp.mkdir(path.join(top, 'Plug-ins'), { recursive: true });
+  const plugins = path.join(top, 'Plug-ins');
+
+  // The top folder, one level too deep, or the app itself all point to the same install.
+  for (const pick of [top, plugins, path.join(top, 'Adobe After Effects 2025.app')]) {
+    assert.equal((await host.inspectAfterEffectsFolder(pick)).pluginDir, plugins);
+  }
+  // Anything else is not After Effects, and a missing Plug-ins folder is not guessed.
+  const bare = path.join(root, 'Volumes/Work/Adobe After Effects 2024');
+  await fsp.mkdir(path.join(bare, 'Adobe After Effects 2024.app/Contents'), { recursive: true });
+  assert.equal(await host.inspectAfterEffectsFolder(bare), null);
+  assert.equal(await host.inspectAfterEffectsFolder(path.join(root, 'Volumes/Work')), null);
+  assert.equal(await host.inspectAfterEffectsFolder(path.join(root, 'nowhere')), null);
+
+  const pkg = await colorPackage(root, '1.0.13');
+  const manager = newManager(host, await writeCatalog(root, [colorPlugin(pkg, '1.0.13')]));
+  await manager.loadCatalog();
+  assert.deepEqual((await manager.getStatus()).aeInstalls, []);
+  await assert.rejects(manager.addAeFolder(path.join(root, 'Volumes/Work')), { code: 'AE_FOLDER_INVALID' });
+
+  await manager.saveSettings({ aeTargets: [] });
+  const added = await manager.addAeFolder(top);
+  assert.deepEqual(added, { name: 'Adobe After Effects 2025', pluginDir: plugins, custom: true, added: true });
+  assert.equal((await manager.addAeFolder(plugins)).added, false);
+  const status = await manager.getStatus();
+  assert.deepEqual(status.aeInstalls, [{ name: 'Adobe After Effects 2025', pluginDir: plugins, custom: true }]);
+  assert.deepEqual(status.settings.aeFolders, [plugins]);
+  assert.deepEqual(status.settings.aeTargets, [plugins], 'a picked folder is selected right away');
+
+  await manager.install('luma-color', { allowUnsignedCep: true });
+  assert.ok(fs.existsSync(path.join(plugins, 'LUMA Color.plugin/Contents/Info.plist')));
+
+  // Forgetting the folder leaves the installed plug-in alone.
+  await manager.removeAeFolder(plugins);
+  const after = await manager.getStatus();
+  assert.deepEqual(after.aeInstalls, []);
+  assert.deepEqual(after.settings.aeTargets, []);
+  assert.ok(fs.existsSync(path.join(plugins, 'LUMA Color.plugin/Contents/Info.plist')));
+
+  // A deleted folder drops out of the list by itself.
+  await manager.addAeFolder(top);
+  await fsp.rm(top, { recursive: true });
+  assert.deepEqual((await manager.getStatus()).aeInstalls, []);
+});
+
+test('Windows does not take a picked folder that needs administrator rights', async () => {
+  const root = await tempDir();
+  const top = path.join(root, 'D', 'Adobe After Effects 2025');
+  await writeFiles(path.join(top, 'Support Files'), { 'AfterFX.exe': 'exe', 'Plug-ins/.keep': '' });
+  const host = createHost({ platform: 'win32', home: root, exec: async () => ({ code: 1, stdout: '', stderr: '' }), env: { APPDATA: root, LOCALAPPDATA: root, ProgramFiles: path.join(root, 'PF'), SystemRoot: root } });
+  const manager = newManager(host, await writeCatalog(root, []));
+  assert.equal((await host.inspectAfterEffectsFolder(path.join(top, 'Support Files'))).name, 'Adobe After Effects 2025');
+  host.canWrite = async () => false;
+  await assert.rejects(manager.addAeFolder(top), { code: 'AE_FOLDER_NEEDS_ADMIN' });
+  host.canWrite = async () => true;
+  assert.equal((await manager.addAeFolder(path.join(top, 'Support Files', 'Plug-ins'))).added, true);
+});
+
+test('the privileged helper accepts a requested AE folder only after its own checks', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, []);
+  const top = path.join(root, 'Volumes/Work/Adobe After Effects 2025');
+  await fsp.mkdir(path.join(top, 'Adobe After Effects 2025.app/Contents'), { recursive: true });
+  await fsp.mkdir(path.join(top, 'Plug-ins'), { recursive: true });
+  const { checkedAfterEffects } = require('../src/core/privileged');
+  assert.deepEqual(await checkedAfterEffects(host), []);
+  assert.deepEqual(await checkedAfterEffects(host, [path.join(top, 'Plug-ins')]), [path.join(top, 'Plug-ins')]);
+  // Not a Plug-ins folder of an AE install: ignored.
+  const fake = path.join(root, 'tmp/Plug-ins');
+  await fsp.mkdir(fake, { recursive: true });
+  assert.deepEqual(await checkedAfterEffects(host, [fake, top, path.join(root, 'etc')]), []);
+  // Windows only trusts Program Files and the registry.
+  const win = createHost({ platform: 'win32', home: root, exec: async () => ({ code: 1, stdout: '', stderr: '' }), env: { APPDATA: root, LOCALAPPDATA: root, ProgramFiles: path.join(root, 'PF'), SystemRoot: root } });
+  await writeFiles(path.join(root, 'D/Adobe After Effects 2025/Support Files'), { 'AfterFX.exe': 'exe', 'Plug-ins/.keep': '' });
+  assert.deepEqual(await checkedAfterEffects(win, [path.join(root, 'D/Adobe After Effects 2025/Support Files/Plug-ins')]), []);
+});
