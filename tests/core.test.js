@@ -567,3 +567,45 @@ test('a signature that keeps failing falls back without blaming the network', as
   await manager.loadCatalog();
   assert.equal(manager.getCatalog().serial, 2);
 });
+
+// Creative Cloud lets users install AE on another drive or in a custom folder.
+test('Windows finds After Effects outside Program Files through the registry', async () => {
+  const root = await tempDir();
+  const { parseRegistryValues } = require('../src/core/host');
+  const programFiles = path.join(root, 'PF');
+  const other = path.join(root, 'D', 'Apps', 'Adobe After Effects 2025');
+  const stale = path.join(root, 'D', 'Old', 'Adobe After Effects 2023');
+  const usual = path.join(programFiles, 'Adobe', 'Adobe After Effects 2024');
+  for (const dir of [other, usual]) await writeFiles(path.join(dir, 'Support Files'), { 'AfterFX.exe': 'exe', 'Plug-ins/.keep': '' });
+  const calls = [];
+  const lines = [
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\Adobe\\After Effects\\23.0',
+    `    PluginInstallPath    REG_SZ    ${stale}/Support Files/Plug-ins/`,
+    '',
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\Adobe\\After Effects\\24.0',
+    `    PluginInstallPath    REG_SZ    ${usual}/Support Files/Plug-ins/`,
+    '',
+    'HKEY_LOCAL_MACHINE\\SOFTWARE\\Adobe\\After Effects\\25.0',
+    `    PluginInstallPath    REG_SZ    ${other}/Support Files/Plug-ins/   `,
+    '    InstallPath    REG_SZ    %ProgramFiles%\\Adobe\\Support Files\\Plug-ins',
+    '',
+    'End of search: 3 match(es) found.',
+  ];
+  const exec = async (file, args) => {
+    calls.push([file, ...args]);
+    return { code: 0, stdout: lines.join('\r\n'), stderr: '' };
+  };
+  const host = createHost({ platform: 'win32', home: root, root: '', exec, env: { APPDATA: root, LOCALAPPDATA: root, ProgramFiles: programFiles, SystemRoot: path.join(root, 'Windows') } });
+  const found = await host.findAfterEffects();
+  assert.deepEqual(found.map((ae) => ae.name), ['Adobe After Effects 2025', 'Adobe After Effects 2024']);
+  assert.equal(found[0].pluginDir, path.join(other, 'Support Files', 'Plug-ins'));
+  assert.equal(found[1].pluginDir, path.join(usual, 'Support Files', 'Plug-ins'));
+  assert.ok(calls[0][0].endsWith(path.join('Windows', 'System32', 'reg.exe')));
+  assert.ok(calls[0].includes('HKLM\\SOFTWARE\\Adobe\\After Effects') && calls[0].includes('PluginInstallPath'));
+
+  // No AE key at all (reg.exe exits 1): only the Program Files scan counts.
+  const none = createHost({ platform: 'win32', home: root, exec: async () => ({ code: 1, stdout: '', stderr: 'ERROR' }), env: { APPDATA: root, LOCALAPPDATA: root, ProgramFiles: programFiles, SystemRoot: root } });
+  assert.deepEqual((await none.findAfterEffects()).map((ae) => ae.name), ['Adobe After Effects 2024']);
+
+  assert.deepEqual(parseRegistryValues('    PluginInstallPath    REG_EXPAND_SZ    C:\\A B\\Plug-ins\\\r\n    Other    REG_SZ    x', 'PluginInstallPath'), ['C:\\A B\\Plug-ins\\']);
+});

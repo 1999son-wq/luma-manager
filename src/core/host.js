@@ -78,7 +78,31 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
         found.push({ name: entry.name, app: P.join(support, 'AfterFX.exe'), pluginDir: P.join(support, 'Plug-ins') });
       }
     }
+    // Creative Cloud can install AE anywhere (another drive, a custom
+    // folder). Each version records its Plug-ins folder in HKLM, which only
+    // administrators can write.
+    if (key === 'win') {
+      const seen = new Set(found.map((ae) => ae.pluginDir.toLowerCase()));
+      for (const pluginDir of await registryPluginDirs()) {
+        const support = P.dirname(pluginDir);
+        const pluginDirNormal = P.join(support, 'Plug-ins');
+        if (seen.has(pluginDirNormal.toLowerCase())) continue;
+        if (!fs.existsSync(P.join(support, 'AfterFX.exe'))) continue;
+        seen.add(pluginDirNormal.toLowerCase());
+        found.push({ name: P.basename(P.dirname(support)), app: P.join(support, 'AfterFX.exe'), pluginDir: pluginDirNormal });
+      }
+    }
     return found.sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }));
+  }
+
+  // PluginInstallPath of every AE version under HKLM\SOFTWARE\Adobe\After Effects.
+  async function registryPluginDirs() {
+    const reg = P.join(paths.systemRoot, 'System32', 'reg.exe');
+    const result = await exec(reg, ['query', 'HKLM\\SOFTWARE\\Adobe\\After Effects', '/s', '/v', 'PluginInstallPath', '/reg:64']);
+    if (result.code !== 0) return [];
+    return parseRegistryValues(result.stdout, 'PluginInstallPath')
+      .map((value) => value.replace(/[\\/]+$/, ''))
+      .filter((value) => !value.includes('%') && P.isAbsolute(value) && P.basename(value).toLowerCase() === 'plug-ins');
   }
 
   // Per-user AE preference folders ("24.0", "25.0", ...) for ScriptUI panels.
@@ -208,6 +232,12 @@ async function readRegistry(exec, key, value) {
   return match ? match[1].trim() : null;
 }
 
+// Every `name  REG_SZ  value` line of `reg query` output.
+function parseRegistryValues(stdout, name) {
+  const pattern = new RegExp(`^\\s+${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.+?)\\s*$`, 'i');
+  return String(stdout).split(/\r?\n/).map((line) => pattern.exec(line)).filter(Boolean).map((match) => match[1]);
+}
+
 async function createTrustedHost({ platform = process.platform, exec = run, root = '', home } = {}) {
   if (platform !== 'win32' || root) return createHost({ platform, exec, root, env: {}, home: home || os.homedir() });
   const programFiles = await readRegistry(exec, 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion', 'ProgramFilesDir');
@@ -218,4 +248,4 @@ async function createTrustedHost({ platform = process.platform, exec = run, root
   return createHost({ platform, exec, env: { ProgramFiles: programFiles, ProgramData: programData, SystemRoot: systemRoot }, home: home || os.homedir() });
 }
 
-module.exports = { createHost, createTrustedHost, run };
+module.exports = { createHost, createTrustedHost, run, parseRegistryValues };
