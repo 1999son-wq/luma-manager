@@ -5,7 +5,8 @@
 //       [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT] [--title TEXT]
 //       [--requires free|license|pro]   (default: the plug-in's current level)
 //       [--components FILE]   (JSON list: the new package's components, for
-//                              a release that changes them, e.g. ScriptUI -> CEP)
+//                              a release that changes them, e.g. ScriptUI -> CEP;
+//                              or {"mac": [...], "win": [...]} when they differ)
 //       [--min-manager X.Y.Z] (the oldest LUMA Manager that may install it)
 //       Publish a new version of a plug-in or app that is already in the
 //       catalog (a brand-new one needs its entry first: catalog.mjs add --template).
@@ -238,17 +239,22 @@ async function releasePlugin(opts) {
   if (opts['min-manager'] !== undefined && !isValid(opts['min-manager'])) die(`--min-manager 버전 형식이 잘못됐습니다: ${opts['min-manager']}`);
   if (opts.components) {
     // The released platforms get the new component list before their packages are checked against it.
+    // The file holds one list for every platform, or {"mac": [...], "win": [...]} when they differ.
     let components;
     try { components = JSON.parse(fs.readFileSync(opts.components, 'utf8')); } catch (error) { die(`--components 를 읽을 수 없습니다: ${error.message}`); }
-    if (!Array.isArray(components) || !components.length || components.some((c) => !c || typeof c.type !== 'string' || typeof c.source !== 'string')) {
-      die('--components 는 {"type", "source", ...} 항목의 JSON 배열이어야 합니다.');
+    const validList = (list) => Array.isArray(list) && list.length && list.every((c) => c && typeof c.type === 'string' && typeof c.source === 'string');
+    const perPlatform = !Array.isArray(components) && components && typeof components === 'object';
+    if (perPlatform ? Object.keys(components).some((p) => !['mac', 'win'].includes(p) || !validList(components[p])) : !validList(components)) {
+      die('--components 는 {"type", "source", ...} 항목의 JSON 배열, 또는 {"mac": [...], "win": [...]} 이어야 합니다.');
     }
     for (const platform of Object.keys(packages).filter((p) => packages[p])) {
+      const list = perPlatform ? components[platform] : components;
+      if (!list) die(`--components 에 ${platform} 목록이 없습니다.`);
       entry.platforms = entry.platforms || {};
-      entry.platforms[platform] = Object.assign({}, entry.platforms[platform], { components });
+      entry.platforms[platform] = Object.assign({}, entry.platforms[platform], { components: list });
+      console.log(`구성 요소 변경 (${platform}): ${list.map((c) => `${c.type} ${c.source}${c.signed ? ' (서명)' : ''}`).join(', ')}`);
     }
     fs.writeFileSync(catalogFile, `${JSON.stringify(catalog, null, 2)}\n`);
-    console.log(`구성 요소 변경: ${components.map((c) => `${c.type} ${c.source}`).join(', ')}`);
   }
 
   const server = pkg.lumaManager.licenseUrl || die('package.json 에 lumaManager.licenseUrl 이 없습니다.');
