@@ -90,6 +90,10 @@ test('catalog validation rejects unsafe entries', () => {
   assert.throws(() => validateCatalog({ schema: 1, plugins: [{ id: 'x', name: 'X', version: '1.0', platforms: { mac: build } }], apps: [{ id: 'x', name: 'X', version: '1.0', platforms: { mac: build } }] }), /duplicate/);
   assert.throws(() => validateCatalog(catalog(build, 'Bad Id')), /invalid id/);
   assert.throws(() => validateCatalog(catalog({ ...build, components: [{ type: 'user-files', source: 'x', dest: '/usr/bin/x' }] })), /dest/);
+  // signed: only a boolean, only on CEP extensions.
+  validateCatalog(catalog({ ...build, components: [{ type: 'cep-extension', source: 'X', signed: true }] }));
+  assert.throws(() => validateCatalog(catalog({ ...build, components: [{ type: 'cep-extension', source: 'X', signed: 'yes' }] })), /signed/);
+  assert.throws(() => validateCatalog(catalog({ ...build, components: [{ type: 'ae-plugin', source: 'X.plugin', signed: true }] })), /signed/);
 });
 
 test('zip entries outside the package are rejected', async () => {
@@ -168,6 +172,86 @@ test('install, update and uninstall with backups', async () => {
   assert.ok(!fs.existsSync(panel));
   assert.equal((await manager.getStatus()).plugins[0].status, 'not-installed');
   assert.ok(fs.readdirSync(backups).length <= 3);
+});
+
+function toolkitPlugin(pkg, version, signed) {
+  return {
+    id: 'luma-toolkit', name: 'LUMA Toolkit', version,
+    platforms: {
+      mac: {
+        url: pkg.url, sha256: pkg.sha256, size: pkg.size, root: `LUMAToolkit-${version}`,
+        components: [{ type: 'cep-extension', source: 'studio.luma.toolkit', signed,
+          versionProbe: { file: 'CSXS/manifest.xml', pattern: 'ExtensionBundleVersion="([^"]+)"' } }],
+      },
+    },
+  };
+}
+
+async function toolkitPackage(dir, version, { signature = true } = {}) {
+  const files = {
+    [`LUMAToolkit-${version}/studio.luma.toolkit/CSXS/manifest.xml`]: manifest(version),
+    [`LUMAToolkit-${version}/studio.luma.toolkit/toolkit/index.html`]: '<!doctype html>',
+  };
+  if (signature) files[`LUMAToolkit-${version}/studio.luma.toolkit/META-INF/signatures.xml`] = '<signatures/>';
+  return makePackage(dir, `toolkit-${version}-${signature}`, files);
+}
+
+// In-memory PlayerDebugMode (the test host does not touch the real one).
+function fakeCepSettings(host, values = {}) {
+  const log = [];
+  host.getCepDebugMode = async (version) => { log.push(['read', version]); return values[version] ?? null; };
+  host.setCepDebugMode = async (version, value) => { log.push(['write', version, value]); values[version] = value; };
+  return { values, log, writes: () => log.filter((e) => e[0] === 'write') };
+}
+
+test('a signed CEP extension installs without consent and leaves PlayerDebugMode alone', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, ['2024']);
+  const cep = fakeCepSettings(host);
+  const pkg = await toolkitPackage(root, '0.3.0');
+  const manager = newManager(host, await writeCatalog(root, [toolkitPlugin(pkg, '0.3.0', true)]));
+  await manager.loadCatalog();
+  const installed = await manager.install('luma-toolkit');
+  assert.deepEqual(installed.components.map((c) => c.signed), [true]);
+  const ext = path.join(root, 'Users/tester/Library/Application Support/Adobe/CEP/extensions/studio.luma.toolkit');
+  assert.ok(fs.existsSync(path.join(ext, 'META-INF/signatures.xml')));
+  assert.equal((await manager.getStatus()).plugins[0].installedVersion, '0.3.0');
+  assert.deepEqual(cep.log, [], 'not even read');
+  await manager.uninstall('luma-toolkit');
+  assert.ok(!fs.existsSync(ext));
+  assert.deepEqual(cep.log, []);
+});
+
+test('a "signed" CEP extension without its signature is refused', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, ['2024']);
+  const pkg = await toolkitPackage(root, '0.3.0', { signature: false });
+  const manager = newManager(host, await writeCatalog(root, [toolkitPlugin(pkg, '0.3.0', true)]));
+  await manager.loadCatalog();
+  await assert.rejects(manager.install('luma-toolkit'), { code: 'PACKAGE_INVALID', message: /not signed/ });
+  assert.ok(!fs.existsSync(path.join(root, 'Users/tester/Library/Application Support/Adobe/CEP/extensions/studio.luma.toolkit')));
+});
+
+test('PlayerDebugMode is restored once the last unsigned panel becomes signed', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, ['2024']);
+  const cep = fakeCepSettings(host, { 12: '0' });
+  const unsigned = await toolkitPackage(root, '0.2.9', { signature: false });
+  const signed = await toolkitPackage(root, '0.3.0');
+  const manager = newManager(host, await writeCatalog(root, [toolkitPlugin(unsigned, '0.2.9', false)]));
+  await manager.loadCatalog();
+  await assert.rejects(manager.install('luma-toolkit'), { code: 'CEP_CONSENT_REQUIRED' });
+  await manager.install('luma-toolkit', { allowUnsignedCep: true });
+  assert.deepEqual(cep.values, { 11: '1', 12: '1' });
+
+  await writeCatalog(root, [toolkitPlugin(signed, '0.3.0', true)]);
+  await manager.loadCatalog();
+  await manager.install('luma-toolkit');
+  // Back to how it was before: not set for 11, "0" for 12.
+  assert.deepEqual(cep.values, { 11: null, 12: '0' });
+  const before = cep.log.length;
+  await manager.uninstall('luma-toolkit');
+  assert.equal(cep.log.length, before, 'nothing left to restore');
 });
 
 test('detects a version installed without the manager', async () => {

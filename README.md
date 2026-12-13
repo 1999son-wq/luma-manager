@@ -50,7 +50,21 @@ Windows의 After Effects는 `C:\Program Files\Adobe` 밖(다른 드라이브, �
 
 매니저 데이터(상태, 다운로드, 백업)는 `~/Library/Application Support/LUMA Manager/`(Windows는 `%APPDATA%\LUMA Manager\`)에 둡니다. 관리자 권한으로 설치한 파일의 백업은 `/Library/Application Support/LUMA Manager/Backups/`(Windows는 `%ProgramData%\LUMA Manager\Backups\`)에 둡니다. 백업은 플러그인마다 최근 3개만 남깁니다.
 
-CEP 패널이 미서명이면 설치 전에 사용자 동의를 받고 `PlayerDebugMode`를 켭니다. LUMA 플러그인을 모두 삭제하면 원래 값으로 되돌립니다. Gatekeeper나 격리(quarantine) 속성은 건드리지 않습니다.
+CEP 패널이 미서명이면 설치 전에 사용자 동의를 받고 `PlayerDebugMode`를 켭니다. 미서명 패널이 있는 LUMA 플러그인을 모두 삭제하면(또는 모두 서명된 패널로 업데이트하면) 원래 값으로 되돌립니다. Gatekeeper나 격리(quarantine) 속성은 건드리지 않습니다.
+
+### 서명된 CEP 확장 (`signed: true`)
+
+ZXP 인증서로 서명한 CEP 확장은 `PlayerDebugMode` 없이 로드되므로, 카탈로그의 `cep-extension` 항목에 `"signed": true`를 적으면 동의를 묻지 않고 `PlayerDebugMode`도 읽거나 바꾸지 않습니다.
+
+```json
+{ "type": "cep-extension", "source": "studio.luma.toolkit", "signed": true }
+```
+
+- 패키지의 그 폴더는 `.zxp`를 압축 해제한 것이어야 합니다. 설치할 때 `META-INF/signatures.xml`이 없으면 `PACKAGE_INVALID`로 거부합니다(서명이 실제로 맞는지는 CEP가 로드할 때 확인합니다).
+- 서명 뒤에는 폴더 안의 파일을 하나도 바꾸면 안 됩니다. ZIP은 실행 권한을 보존하므로(ditto/tar) 서명 전에 맞춰 둔 권한이 그대로 설치됩니다.
+- `signed`는 `cep-extension`에만, `true`/`false`로만 쓸 수 있습니다.
+- 0.2.0 이하 매니저는 `signed`를 모르므로 미서명으로 보고 동의를 묻습니다(설치 자체는 됩니다). 동의 없이 설치되게 하려면 그 플러그인에 `minManagerVersion`을 이 기능이 들어간 버전으로 지정하세요.
+- 실제 Mac/Windows의 After Effects에서 서명된 확장이 `PlayerDebugMode` 없이 로드되는지는 **확인 필요**입니다.
 
 ## 배포 구조
 
@@ -239,3 +253,4 @@ main에 들어온 `package.json` 버전에 아직 `v<버전>` 태그가 없으�
   - `ditto`와 `tar` 압축 해제
   - AE 감지
   - CEP 설정
+  - 서명된 CEP 확장(`signed: true`)이 `PlayerDebugMode` 없이 로드되는지

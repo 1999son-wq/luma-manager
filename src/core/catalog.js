@@ -55,6 +55,9 @@ function validateComponent(component, where, platform) {
     if (platform === 'win' && !(isSafeName(component.exe) && /\.exe$/i.test(component.exe))) fail('a Windows app component needs exe');
     if (component.shortcut !== undefined && typeof component.shortcut !== 'boolean') fail('shortcut must be true or false');
   }
+  if (component.signed !== undefined && (component.type !== 'cep-extension' || typeof component.signed !== 'boolean')) {
+    fail('signed is only for cep-extension and must be true or false');
+  }
   if (component.type === 'cep-extension' && component.cepVersions !== undefined) {
     if (!Array.isArray(component.cepVersions) || !component.cepVersions.every((n) => Number.isInteger(n) && n >= 4 && n <= 30)) {
       fail('cepVersions must be a list of CSXS major versions');

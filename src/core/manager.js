@@ -326,7 +326,9 @@ function createManager({
     if (build.components.some((c) => c.type === 'scriptui-panel') && !(await host.findScriptPanelDirs()).length) {
       throw fail('NO_AE_PREFERENCES', 'Launch After Effects once, then try again');
     }
-    const cepVersions = [...new Set(build.components.filter((c) => c.type === 'cep-extension').flatMap((c) => c.cepVersions || [11, 12]))];
+    // A CEP extension signed with a ZXP certificate loads without
+    // PlayerDebugMode, so only unsigned ones need the user's consent.
+    const cepVersions = [...new Set(build.components.filter((c) => c.type === 'cep-extension' && !c.signed).flatMap((c) => c.cepVersions || [11, 12]))];
     const cepPrevious = {};
     for (const version of cepVersions) cepPrevious[version] = await host.getCepDebugMode(version);
     if (cepVersions.some((version) => cepPrevious[version] !== '1') && !allowUnsignedCep) {
@@ -359,6 +361,11 @@ function createManager({
       for (const component of build.components) {
         const source = P.join(base, ...component.source.split('/'));
         if (!(await exists(source))) throw fail('PACKAGE_INVALID', `Package is missing ${component.source}`);
+        // Without its signature CEP would not load a "signed" panel, and the
+        // user was never asked to allow unsigned ones: refuse it here.
+        if (component.type === 'cep-extension' && component.signed && !(await exists(P.join(source, 'META-INF', 'signatures.xml')))) {
+          throw fail('PACKAGE_INVALID', `${component.source} is not signed`);
+        }
         for (const dest of await destinations(component, targets)) {
           const op = { kind: 'install', source, dest, backupDir: P.join(backupBase, String(ops.length)), admin: component.type === 'ae-plugin' };
           if (component.type === 'app') {
@@ -366,7 +373,9 @@ function createManager({
             await fsp.mkdir(op.stageDir, { recursive: true });
           }
           ops.push(op);
-          components.push(component.type === 'app' && component.exe ? { type: 'app', dest, exe: component.exe } : { type: component.type, dest });
+          if (component.type === 'app' && component.exe) components.push({ type: 'app', dest, exe: component.exe });
+          else if (component.type === 'cep-extension' && component.signed) components.push({ type: component.type, dest, signed: true });
+          else components.push({ type: component.type, dest });
         }
       }
       // Windows: a Start Menu entry for each app that asks for one. Made
@@ -402,6 +411,9 @@ function createManager({
         aeTargets: needsAe ? targets : [],
         components: installedComponents.map((c) => ({ ...c, admin: adminDests.includes(c.dest) })),
       };
+      // An update from an unsigned to a signed panel may leave no plug-in
+      // that needs PlayerDebugMode.
+      await restoreCepIfUnused(state);
       await writeState(state);
       await pruneBackups(host, P.join(host.paths.appData, 'Backups', id));
       await fsp.rm(zip, { force: true });
@@ -460,6 +472,16 @@ function createManager({
     return target;
   }
 
+  // Put CEP back the way it was once no installed plug-in has an unsigned
+  // panel (signed panels do not need PlayerDebugMode).
+  async function restoreCepIfUnused(state) {
+    if (!state.cepPrevious) return;
+    const unsignedLeft = Object.values(state.plugins).some((p) => p.components.some((c) => c.type === 'cep-extension' && !c.signed));
+    if (unsignedLeft) return;
+    for (const [version, value] of Object.entries(state.cepPrevious)) if (value !== '1') await host.setCepDebugMode(Number(version), value);
+    delete state.cepPrevious;
+  }
+
   async function uninstall(id, { onProgress = () => {} } = {}) {
     const state = await readState();
     const installed = state.plugins[id];
@@ -471,12 +493,7 @@ function createManager({
     }));
     await execute(ops, { action: 'uninstall', pluginId: id, onProgress });
     delete state.plugins[id];
-    // Put CEP back the way it was once no installed plug-in needs it.
-    const cepStillNeeded = Object.values(state.plugins).some((p) => p.components.some((c) => c.type === 'cep-extension'));
-    if (state.cepPrevious && !cepStillNeeded) {
-      for (const [version, value] of Object.entries(state.cepPrevious)) if (value !== '1') await host.setCepDebugMode(Number(version), value);
-      delete state.cepPrevious;
-    }
+    await restoreCepIfUnused(state);
     await writeState(state);
     await pruneBackups(host, P.join(host.paths.appData, 'Backups', id));
     onProgress({ phase: 'done' });
