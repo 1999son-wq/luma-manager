@@ -107,3 +107,19 @@ export async function hmacHex(secret, body) {
   const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, typeof body === 'string' ? enc.encode(body) : body));
   return Array.from(signature, (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+// Checks a token this server signed. TOKEN_PUBLIC_KEY (a plain var, SPKI
+// base64) is the public half of TOKEN_SIGNING_KEY.
+const verifyKey = (env) => cached(env, 'verify', () => crypto.subtle.importKey('spki', b64.decode(env.TOKEN_PUBLIC_KEY || ''), { name: 'Ed25519' }, false, ['verify']));
+
+export async function verifyToken(env, token) {
+  if (!env.TOKEN_PUBLIC_KEY || typeof token !== 'string') return null;
+  const [body, signature] = token.split('.');
+  if (!body || !signature) return null;
+  try {
+    const ok = await crypto.subtle.verify({ name: 'Ed25519' }, await verifyKey(env), b64url.decode(signature), enc.encode(body));
+    return ok ? JSON.parse(dec.decode(b64url.decode(body))) : null;
+  } catch {
+    return null;
+  }
+}

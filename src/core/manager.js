@@ -24,6 +24,9 @@ function createManager({
   host, managerVersion, catalogUrl, fetchImpl = globalThis.fetch,
   allowUnsigned = false, allowInsecureUrls = false, keys, elevate, minCatalogSerial = 0,
   catalogAttempts: CATALOG_ATTEMPTS = 3, retryDelayMs = 3000,
+  // Headers for a package URL (the license token for the license server's
+  // /v1/packages). Returns {} for anything else.
+  downloadHeaders = async () => ({}),
 }) {
   const P = host.path;
   const stateFile = P.join(host.paths.appData, 'state.json');
@@ -336,6 +339,7 @@ function createManager({
     onProgress({ phase: 'download', received: 0, total: build.size });
     await download({
       url: build.url, sha256: build.sha256, size: build.size, destination: zip, fetchImpl,
+      headers: await downloadHeaders(build.url, { kind: previous ? 'update' : 'install' }),
       onProgress: (received, total) => onProgress({ phase: 'download', received, total }),
     });
 

@@ -36,7 +36,7 @@ async function machineId(host) {
 function createLicenseClient({
   host, serverUrl, publicKeys = [], fetchImpl = globalThis.fetch, appVersion = '',
   storage, // { available(): boolean, encrypt(text): Buffer, decrypt(Buffer): string }
-  deviceName = () => os.hostname(),
+  deviceName = null, // () => string; default: the computer's model, never its name
   pollIntervalMs = 3000,
 }) {
   const P = host.path;
@@ -116,9 +116,25 @@ function createLicenseClient({
     try { return JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch { return null; }
   }
 
+  // What the device list shows. The computer's own name often holds the
+  // owner's name ("Yoon's MacBook Pro"), so only the model is sent.
+  async function modelName() {
+    if (deviceName) return String(deviceName() || '');
+    if (host.key === 'mac') {
+      try {
+        const result = await host.exec('/usr/sbin/sysctl', ['-n', 'hw.model']);
+        const model = (result.stdout || '').trim();
+        if (/^[A-Za-z0-9,]{2,40}$/.test(model)) return `Mac (${model})`;
+      } catch { /* fall through */ }
+      return 'Mac';
+    }
+    if (host.key === 'win') return `Windows PC (${os.arch()})`;
+    return 'Computer';
+  }
+
   const deviceBody = async () => ({
     deviceId: await getDeviceId(),
-    deviceName: String(deviceName() || '').slice(0, 80),
+    deviceName: (await modelName()).slice(0, 80),
     platform: host.key || 'other',
     appVersion,
   });
@@ -237,7 +253,37 @@ function createLicenseClient({
     throw fail('PURCHASE_PENDING', 'The payment has not arrived yet');
   }
 
-  return { enabled, status, activate, generateTestKey, deactivate, freeAndActivate, startCheckout, claimPurchase, verifyToken, getDeviceId };
+  // The license token for downloads from the license server itself.
+  async function downloadHeaders(url, { kind } = {}) {
+    if (!enabled) return {};
+    let target;
+    try { target = new URL(url); } catch { return {}; }
+    if (target.origin !== new URL(serverUrl).origin) return {};
+    const headers = { 'X-Luma-Kind': kind === 'update' ? 'update' : 'install' };
+    let data = await load();
+    const claims = data && verifyToken(data.token);
+    // Renew a token that ends within a day; offline, the old one is tried.
+    if (data && data.key && (!claims || claims.exp * 1000 - Date.now() < 86400000)) {
+      try { await status({ refresh: true }); data = await load(); } catch { /* keep the old token */ }
+    }
+    if (data && data.token) headers.Authorization = `Bearer ${data.token}`;
+    return headers;
+  }
+
+  // For the support report: never the key itself.
+  async function summary() {
+    if (!enabled) return { enabled: false };
+    const data = await load();
+    if (!data || !data.key) return { enabled: true, registered: false };
+    const claims = verifyToken(data.token);
+    return {
+      enabled: true, registered: true, plan: data.license.plan, devices: `${data.devices.length}/${data.license.maxDevices}`,
+      tokenValid: Boolean(claims && claims.exp > Date.now() / 1000), tokenExpires: claims ? new Date(claims.exp * 1000).toISOString().slice(0, 10) : null,
+      persisted: !memory,
+    };
+  }
+
+  return { enabled, status, activate, downloadHeaders, summary, generateTestKey, deactivate, freeAndActivate, startCheckout, claimPurchase, verifyToken, getDeviceId };
 }
 
 // Same rules as the server: case, spaces and dashes do not matter.

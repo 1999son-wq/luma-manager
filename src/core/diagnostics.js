@@ -81,7 +81,7 @@ function aeLabel(pluginDir) {
 }
 
 // The text the customer pastes into an email or message.
-function buildReport({ app, os, status, statusError, logLines = [], lastError, redactWith }) {
+function buildReport({ app, os, status, statusError, logLines = [], lastError, redactWith, license }) {
   const lines = [];
   const add = (text = '') => lines.push(text);
   add('LUMA Manager 오류 정보 / error report');
@@ -91,6 +91,12 @@ function buildReport({ app, os, status, statusError, logLines = [], lastError, r
   add(`OS: ${os.platform} ${os.release} ${os.arch}${os.version ? ` (${os.version})` : ''}`);
   add(`Language: ${app.locale || '-'}`);
   if (lastError) add(`Last error: ${lastError.code || 'ERROR'}: ${lastError.message || ''}`);
+  // The license summary carries no key, only its state.
+  if (license) {
+    if (!license.enabled) add('License: off');
+    else if (!license.registered) add('License: not registered');
+    else add(`License: ${license.plan} plan, devices ${license.devices}, token ${license.tokenValid ? 'valid' : 'expired or invalid'} until ${license.tokenExpires || '-'}${license.persisted ? '' : ', not saved (no keychain)'}`);
+  }
   add();
   if (status) {
     add(`Catalog serial: ${status.catalogSerial ?? '-'}${status.catalogError ? ` (error: ${status.catalogError.code || ''} ${status.catalogError.message || ''})` : ''}`);

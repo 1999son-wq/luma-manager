@@ -36,14 +36,14 @@ function requireKey(input) {
   return key;
 }
 
-async function findLicense(db, env, key) {
+export async function findLicense(db, env, key) {
   const row = await db.prepare('SELECT * FROM licenses WHERE key_mac = ?').bind(await mac(env, 'license-key', key)).first();
   if (!row) throw new LicenseError('UNKNOWN_KEY', 'This license key does not exist', 404);
   if (row.status !== 'active') throw new LicenseError('REVOKED', 'This license key is no longer valid', 403);
   return row;
 }
 
-async function activeDevices(db, env, licenseId) {
+export async function activeDevices(db, env, licenseId) {
   const { results } = await db.prepare('SELECT * FROM activations WHERE license_id = ? AND deactivated_at IS NULL ORDER BY created_at').bind(licenseId).all();
   const devices = [];
   for (const row of results || []) {
@@ -68,15 +68,18 @@ async function summary(db, env, license, deviceMac) {
   };
 }
 
-export async function createLicense(db, env, { plan, source, orderId = null, email = null, claim = null }) {
+export const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+
+export async function createLicense(db, env, { plan, source, orderId = null, email = null, claim = null, maxDevices = MAX_DEVICES }) {
   const key = newLicenseKey();
   const id = randomId('lic');
-  await db.prepare(`INSERT INTO licenses (id, key_mac, key_hint, plan, status, max_devices, source, order_mac, order_enc, email_enc, claim_mac, key_enc, created_at)
-    VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
-    id, await mac(env, 'license-key', key), key.slice(-4), plan, MAX_DEVICES, source,
+  await db.prepare(`INSERT INTO licenses (id, key_mac, key_hint, plan, status, max_devices, source, order_mac, order_enc, email_enc, email_mac, claim_mac, key_enc, created_at)
+    VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+    id, await mac(env, 'license-key', key), key.slice(-4), plan, maxDevices, source,
     orderId ? await mac(env, 'order', orderId) : null,
     await seal(env, 'licenses.order_enc', orderId),
     await seal(env, 'licenses.email_enc', email),
+    email ? await mac(env, 'email', normalizeEmail(email)) : null,
     claim ? await mac(env, 'claim', claim) : null,
     claim ? await seal(env, 'licenses.key_enc', key) : null,
     now(env),
@@ -179,3 +182,5 @@ export async function stats(db) {
     WHERE a.deactivated_at IS NULL GROUP BY l.plan`).all()).results;
   return { licenses, activeDevices: devices };
 }
+
+export { now, requireKey };

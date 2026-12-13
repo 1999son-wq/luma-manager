@@ -23,6 +23,9 @@ const TRUSTED_PUBLIC_KEYS = [
 // Licensing stays off while this list or lumaManager.licenseUrl is empty.
 const LICENSE_PUBLIC_KEYS = [
   // BEGIN LICENSE KEYS
+  // luma-license.luma-license-server.workers.dev (TOKEN_SIGNING_KEY, backup in
+  // ~/.luma-manager/license-secrets-backup.enc on the developer's Mac).
+  "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAWYJ5ByjFyQJTUuS6bbY/1Y5aqRrWDmR6rzwA0uLzrzU=\n-----END PUBLIC KEY-----\n",
   // END LICENSE KEYS
 ];
 

@@ -13,11 +13,21 @@ async function hashFile(file) {
   return hash.digest('hex');
 }
 
-function packageError(message) {
-  return Object.assign(new Error(message), { code: 'DOWNLOAD_FAILED' });
+function packageError(message, code = 'DOWNLOAD_FAILED') {
+  return Object.assign(new Error(message), { code });
 }
 
-async function download({ url, sha256, size, destination, fetchImpl, onProgress, signal }) {
+// The license server answers refusals with {"error":{"code":...}}.
+const LICENSE_CODES = new Set(['LICENSE_REQUIRED', 'LICENSE_EXPIRED', 'NOT_ACTIVATED', 'REVOKED', 'PLAN_REQUIRED', 'RATE_LIMITED']);
+async function refusal(response) {
+  try {
+    const code = (await response.json()).error.code;
+    if (LICENSE_CODES.has(code)) return packageError(`Download refused (${code})`, code);
+  } catch { /* not the license server */ }
+  return packageError(`Download failed (HTTP ${response.status})`);
+}
+
+async function download({ url, sha256, size, destination, fetchImpl, onProgress, signal, headers }) {
   try {
     if ((await fsp.stat(destination)).size === size && (await hashFile(destination)) === sha256) return destination;
   } catch { /* not cached */ }
@@ -31,7 +41,8 @@ async function download({ url, sha256, size, destination, fetchImpl, onProgress,
     received = (await fsp.stat(partial)).size;
     hash.update(await fsp.readFile(partial));
   } else {
-    const response = await fetchImpl(url, { signal, redirect: 'follow' });
+    const response = await fetchImpl(url, { signal, redirect: 'follow', headers: headers || {} });
+    if ([401, 402, 403, 429].includes(response.status)) throw await refusal(response);
     if (!response.ok || !response.body) throw packageError(`Download failed (HTTP ${response.status})`);
     const out = fs.createWriteStream(partial);
     try {

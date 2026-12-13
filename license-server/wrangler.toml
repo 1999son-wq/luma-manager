@@ -13,9 +13,19 @@ PAYMENT_PROVIDER = "none"
 LEMONSQUEEZY_STORE_ID = ""
 LEMONSQUEEZY_VARIANT_ID = ""
 CHECKOUT_DONE_URL = ""
+# Shown in the privacy policy, terms and the app's "lost key" help.
+OPERATOR_NAME = "LUMA"
+SUPPORT_EMAIL = "lewoon.work@gmail.com"
+# Public half of TOKEN_SIGNING_KEY (SPKI, base64): lets /v1/packages check tokens.
+TOKEN_PUBLIC_KEY = "MCowBQYDK2VwAyEAWYJ5ByjFyQJTUuS6bbY/1Y5aqRrWDmR6rzwA0uLzrzU="
+
+# Plug-in packages (zip files) served by /v1/packages after the license check.
+[[r2_buckets]]
+binding = "PACKAGES"
+bucket_name = "luma-packages"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "luma-license"
 # Filled in by: npx wrangler d1 create luma-license
-database_id = "REPLACE_WITH_DATABASE_ID"
+database_id = "88bc7d95-9724-4ad1-8cb5-d3aa218ddc1f"
