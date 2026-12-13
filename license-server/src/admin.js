@@ -6,7 +6,9 @@ import { LicenseError, findLicense, activeDevices, createLicense, requireKey, no
 import { OBJECT_KEY } from './packages.js';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const REQUIRES = ['none', 'license', 'pro'];
+const REQUIRES = ['free', 'license', 'pro'];
+// 'none' was the first name for 'free'.
+const requiresLevel = (value) => (value === 'none' ? 'free' : value);
 
 async function describe(db, env, row) {
   const devices = (await activeDevices(db, env, row.id)).map(({ _mac, ...d }) => d);
@@ -36,7 +38,7 @@ export async function adminStats(db) {
     licenses: await all('SELECT plan, source, status, COUNT(*) AS n FROM licenses GROUP BY plan, source, status'),
     activeDevices: await all(`SELECT l.plan, COUNT(*) AS n FROM activations a JOIN licenses l ON l.id = a.license_id
       WHERE a.deactivated_at IS NULL GROUP BY l.plan`),
-    downloads: await all(`SELECT plugin_id AS plugin, kind, COALESCE(plan, 'none') AS plan, COUNT(*) AS n
+    downloads: await all(`SELECT plugin_id AS plugin, kind, COALESCE(plan, 'unregistered') AS plan, COUNT(*) AS n
       FROM downloads GROUP BY plugin_id, kind, plan ORDER BY plugin_id, kind`),
     // Computers' licenses that installed each plug-in at least once: "how many people".
     installers: await all(`SELECT plugin_id AS plugin, COUNT(DISTINCT license_id) AS licenses
@@ -88,7 +90,13 @@ export async function adminPutPackage(db, env, body) {
   if (!['mac', 'win'].includes(body.platform)) throw new LicenseError('BAD_REQUEST', 'Invalid platform');
   if (!/^[0-9a-f]{64}$/.test(String(body.sha256 || ''))) throw new LicenseError('BAD_REQUEST', 'Invalid sha256');
   if (!Number.isInteger(body.size) || body.size <= 0) throw new LicenseError('BAD_REQUEST', 'Invalid size');
-  const requires = body.requires || 'license';
+  // Without a level, a new version keeps the plug-in's current one
+  // (set with /v1/admin/requires); a new plug-in starts at 'license'.
+  let requires = requiresLevel(body.requires);
+  if (!requires) {
+    const current = await db.prepare('SELECT requires FROM packages WHERE plugin_id = ? ORDER BY created_at DESC LIMIT 1').bind(body.pluginId).first();
+    requires = requiresLevel(current ? current.requires : 'license');
+  }
   if (!REQUIRES.includes(requires)) throw new LicenseError('BAD_REQUEST', 'Invalid requires');
   const version = String(body.version || '').slice(0, 40);
   if (!version) throw new LicenseError('BAD_REQUEST', 'Invalid version');
@@ -105,7 +113,8 @@ export async function adminPutPackage(db, env, body) {
 // Later, to make a plug-in paid (or free): every package of it at once.
 export async function adminSetRequires(db, env, body) {
   if (!ID.test(String(body.pluginId || ''))) throw new LicenseError('BAD_REQUEST', 'Invalid pluginId');
-  if (!REQUIRES.includes(body.requires)) throw new LicenseError('BAD_REQUEST', 'Invalid requires');
-  const result = await db.prepare('UPDATE packages SET requires = ? WHERE plugin_id = ?').bind(body.requires, body.pluginId).run();
-  return { pluginId: body.pluginId, requires: body.requires, packages: result.meta ? result.meta.changes : 0 };
+  const requires = requiresLevel(body.requires);
+  if (!REQUIRES.includes(requires)) throw new LicenseError('BAD_REQUEST', 'Invalid requires');
+  const result = await db.prepare('UPDATE packages SET requires = ? WHERE plugin_id = ?').bind(requires, body.pluginId).run();
+  return { pluginId: body.pluginId, requires, packages: result.meta ? result.meta.changes : 0 };
 }

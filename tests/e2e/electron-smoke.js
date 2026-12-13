@@ -77,7 +77,14 @@ async function main() {
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   await page.setViewportSize({ width: 880, height: 760 });
   await page.waitForSelector('.card');
-  await page.selectOption('#language', 'ko');
+  // The language is chosen in 환경설정 (Settings).
+  const setLanguage = async (language) => {
+    await page.locator('#open-settings').click();
+    await page.waitForSelector('#settings-dialog[open]');
+    await page.selectOption('#language', language);
+    await page.locator('#license-close').click();
+  };
+  await setLanguage('ko');
   const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
 
   const card = (name) => page.locator('.card', { has: page.locator('h3', { hasText: name }) });
@@ -136,7 +143,8 @@ async function main() {
   if (shots) fs.writeFileSync(path.join(shots, 'report.txt'), report);
   await shot('4c-report');
 
-  await page.selectOption('#language', 'en');
+  await setLanguage('en');
+  assert.equal(await page.locator('#open-settings').textContent(), 'Settings');
   await shot('5-english');
   await app.close();
   assert.deepEqual(errors, []);

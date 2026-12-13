@@ -167,10 +167,11 @@ ipcMain.handle('luma:self-update', () => exclusive(async () => {
   return { version: prepared.version };
 }, 'self-update', { from: app.getVersion() }));
 
-ipcMain.handle('luma:install', (_event, { id, aeTargets, allowUnsignedCep }) => exclusive(() =>
+ipcMain.handle('luma:install', (_event, { id, aeTargets, allowUnsignedCep, version }) => exclusive(() =>
   manager.install(String(id), {
     aeTargets: Array.isArray(aeTargets) ? aeTargets.map(String) : undefined,
     allowUnsignedCep: allowUnsignedCep === true,
+    version: typeof version === 'string' ? version.slice(0, 40) : undefined,
     onProgress: (progress) => sendProgress(id, progress),
   }), 'install', { id: String(id), ae: Array.isArray(aeTargets) ? aeTargets.map(diagnostics.aeLabel).join(',') : undefined }));
 
@@ -254,12 +255,14 @@ const licenseCall = (action, run) => async (_event, args = {}) => {
   }
 };
 ipcMain.handle('luma:license', licenseCall('status', ({ refresh }) => license.status({ refresh: refresh === true })));
-ipcMain.handle('luma:license-generate', licenseCall('generate', () => license.generateTestKey()));
-ipcMain.handle('luma:license-activate', licenseCall('activate', ({ key }) => license.activate(String(key || '').slice(0, 64))));
+const agreedVersion = (agreed) => (typeof agreed === 'string' ? agreed.slice(0, 20) : undefined);
+ipcMain.handle('luma:license-legal', licenseCall('legal', () => license.legal()));
+ipcMain.handle('luma:license-generate', licenseCall('generate', ({ agreed } = {}) => license.generateTestKey(agreedVersion(agreed))));
+ipcMain.handle('luma:license-activate', licenseCall('activate', ({ key, agreed }) => license.activate(String(key || '').slice(0, 64), agreedVersion(agreed))));
 ipcMain.handle('luma:license-deactivate', licenseCall('deactivate', ({ activationId }) => license.deactivate(activationId ? String(activationId).slice(0, 64) : undefined)));
-ipcMain.handle('luma:license-free', licenseCall('free', ({ key, activationId }) => license.freeAndActivate(String(key || '').slice(0, 64), String(activationId || '').slice(0, 64))));
-ipcMain.handle('luma:license-purchase', licenseCall('purchase', async ({ locale }) => {
-  const { url } = await license.startCheckout(typeof locale === 'string' ? locale.slice(0, 5) : undefined);
+ipcMain.handle('luma:license-free', licenseCall('free', ({ key, activationId, agreed }) => license.freeAndActivate(String(key || '').slice(0, 64), String(activationId || '').slice(0, 64), agreedVersion(agreed))));
+ipcMain.handle('luma:license-purchase', licenseCall('purchase', async ({ locale, agreed }) => {
+  const { url } = await license.startCheckout(typeof locale === 'string' ? locale.slice(0, 5) : undefined, agreedVersion(agreed));
   if (!/^https:\/\//.test(url)) throw Object.assign(new Error('Bad checkout URL'), { code: 'CHECKOUT_FAILED' });
   await shell.openExternal(url);
   return license.claimPurchase();
@@ -272,13 +275,6 @@ ipcMain.handle('luma:copy', async (_event, { text } = {}) => {
 
 ipcMain.handle('luma:open', async (_event, { url }) => {
   if (typeof url === 'string' && /^https:\/\//.test(url)) await shell.openExternal(url);
-  return { result: true };
-});
-
-ipcMain.handle('luma:reveal-backups', async () => {
-  const dir = path.join(host.paths.appData, 'Backups');
-  await require('node:fs/promises').mkdir(dir, { recursive: true });
-  await shell.openPath(dir);
   return { result: true };
 });
 

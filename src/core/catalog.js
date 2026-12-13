@@ -88,21 +88,35 @@ function validateEntries(list, label, seen, allowInsecureUrls) {
     for (const [platform, build] of Object.entries(plugin.platforms)) {
       const at = `${where} (${platform})`;
       if (!PLATFORMS.includes(platform)) throw new CatalogError(`${at}: unknown platform`);
-      let url;
-      try { url = new URL(build.url); } catch { throw new CatalogError(`${at}: invalid url`); }
-      if (url.protocol !== 'https:' && !(allowInsecureUrls && ['http:', 'file:'].includes(url.protocol))) {
-        throw new CatalogError(`${at}: downloads must use https`);
+      validateBuild(build, at, platform, allowInsecureUrls);
+      // Earlier versions the user can install instead (newest first).
+      if (build.previous !== undefined) {
+        if (!Array.isArray(build.previous) || build.previous.length > MAX_PREVIOUS) throw new CatalogError(`${at}: previous must be a list of at most ${MAX_PREVIOUS}`);
+        build.previous.forEach((old, index) => {
+          if (!old || old.previous !== undefined || old.version === undefined) throw new CatalogError(`${at} previous ${index}: needs a version and no nested list`);
+          validateBuild(old, `${at} previous ${index}`, platform, allowInsecureUrls);
+        });
       }
-      if (!/^[0-9a-f]{64}$/.test(build.sha256 || '')) throw new CatalogError(`${at}: sha256 must be 64 lowercase hex characters`);
-      if (!Number.isSafeInteger(build.size) || build.size <= 0) throw new CatalogError(`${at}: size must be a positive integer`);
-      if (build.version !== undefined && !isValid(build.version)) throw new CatalogError(`${at}: invalid version`);
-      if (build.root !== undefined && !isSafeRelativePath(build.root)) throw new CatalogError(`${at}: invalid root`);
-      if (!Array.isArray(build.components) || !build.components.length) throw new CatalogError(`${at}: components missing`);
-      const known = build.components.map((component, index) => validateComponent(component, `${at} component ${index}`, platform));
-      // Not enumerable: never written back into a catalog file by the release tool.
-      if (known.includes(false)) Object.defineProperty(build, 'unsupported', { value: true, configurable: true });
     }
   }
+}
+
+const MAX_PREVIOUS = 20;
+
+function validateBuild(build, at, platform, allowInsecureUrls) {
+  let url;
+  try { url = new URL(build.url); } catch { throw new CatalogError(`${at}: invalid url`); }
+  if (url.protocol !== 'https:' && !(allowInsecureUrls && ['http:', 'file:'].includes(url.protocol))) {
+    throw new CatalogError(`${at}: downloads must use https`);
+  }
+  if (!/^[0-9a-f]{64}$/.test(build.sha256 || '')) throw new CatalogError(`${at}: sha256 must be 64 lowercase hex characters`);
+  if (!Number.isSafeInteger(build.size) || build.size <= 0) throw new CatalogError(`${at}: size must be a positive integer`);
+  if (build.version !== undefined && !isValid(build.version)) throw new CatalogError(`${at}: invalid version`);
+  if (build.root !== undefined && !isSafeRelativePath(build.root)) throw new CatalogError(`${at}: invalid root`);
+  if (!Array.isArray(build.components) || !build.components.length) throw new CatalogError(`${at}: components missing`);
+  const known = build.components.map((component, index) => validateComponent(component, `${at} component ${index}`, platform));
+  // Not enumerable: never written back into a catalog file by the release tool.
+  if (known.includes(false)) Object.defineProperty(build, 'unsupported', { value: true, configurable: true });
 }
 
 // `apps` holds standalone software (component type "app"). It is a separate

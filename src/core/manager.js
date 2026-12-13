@@ -194,6 +194,8 @@ function createManager({
         touchesAe: Boolean(build && touchesAe(build.components)),
         isApp: Boolean(build && build.components.some((c) => c.type === 'app')),
         size: build ? build.size : null,
+        // Every version the user can pick ("other versions"), newest first.
+        versions: build ? [build, ...(build.previous || [])].filter((b) => !b.unsupported).map((b) => ({ version: buildVersion(plugin, b), size: b.size })) : [],
       };
       if (!build) entry.status = 'unavailable';
       else if (isManagerTooOld(plugin, managerVersion, build)) entry.status = 'manager-too-old';
@@ -275,7 +277,7 @@ function createManager({
   // catalog, the plug-in id, the package and the AE folders, and works out
   // and checks every path itself. The user part runs first and is rolled
   // back if the admin part fails.
-  async function execute(ops, { action, pluginId, zip, onProgress }) {
+  async function execute(ops, { action, pluginId, zip, version, onProgress }) {
     const userOps = [];
     const adminOps = [];
     for (const op of ops) {
@@ -296,6 +298,8 @@ function createManager({
         catalog: catalogRaw.catalog,
         signature: catalogRaw.signature,
         zip: installs.length ? zip : undefined,
+        // The helper checks the package against this version in the signed catalog.
+        version: installs.length ? version : undefined,
         aeTargets: [...new Set(installs.map((op) => P.dirname(op.dest)))],
         removeDests: adminOps.filter((op) => op.kind === 'remove').map((op) => op.dest),
       });
@@ -307,11 +311,16 @@ function createManager({
     }
   }
 
-  async function install(id, { aeTargets, allowUnsignedCep = false, onProgress = () => {} } = {}) {
+  // version: one of getStatus().versions (default: the latest).
+  async function install(id, { aeTargets, allowUnsignedCep = false, version: wanted, onProgress = () => {} } = {}) {
     const plugin = findPlugin(id);
     if (!plugin) throw fail('NOT_FOUND', `Unknown plug-in ${id}`);
-    const build = plugin.platforms[host.key];
-    if (!build) throw fail('NOT_AVAILABLE', `${id} is not available for this platform`);
+    const latest = plugin.platforms[host.key];
+    if (!latest) throw fail('NOT_AVAILABLE', `${id} is not available for this platform`);
+    const build = !wanted || wanted === buildVersion(plugin, latest)
+      ? latest
+      : (latest.previous || []).find((b) => b.version === wanted);
+    if (!build) throw fail('VERSION_NOT_FOUND', `${id} ${wanted} is not available`);
     if (isManagerTooOld(plugin, managerVersion, build)) throw fail('MANAGER_TOO_OLD', `Update LUMA Manager to ${plugin.minManagerVersion || 'the latest version'} or later`);
 
     const version = buildVersion(plugin, build);
@@ -395,7 +404,7 @@ function createManager({
         if (old.type === 'shortcut') ops.push({ kind: 'remove', dest: old.dest, backupDir: P.join(backupBase, String(ops.length)) });
         else ops.push({ kind: 'remove', dest: old.dest, backupDir: P.join(backupBase, String(ops.length)), admin: old.type === 'ae-plugin' });
       }
-      const adminDests = await execute(ops, { action: 'install', pluginId: id, zip, onProgress });
+      const adminDests = await execute(ops, { action: 'install', pluginId: id, zip, version, onProgress });
       const made = [];
       for (const shortcut of shortcuts) if (await host.createShortcut(shortcut.dest, shortcut.target)) made.push(shortcut.dest);
       const installedComponents = components.filter((c) => c.type !== 'shortcut' || made.includes(c.dest));
@@ -415,7 +424,8 @@ function createManager({
       // that needs PlayerDebugMode.
       await restoreCepIfUnused(state);
       await writeState(state);
-      await pruneBackups(host, P.join(host.paths.appData, 'Backups', id));
+      // The old files were kept only to undo a failed install.
+      await pruneBackups(host, P.join(host.paths.appData, 'Backups', id), 0);
       await fsp.rm(zip, { force: true });
       onProgress({ phase: 'done' });
       return state.plugins[id];
@@ -495,7 +505,7 @@ function createManager({
     delete state.plugins[id];
     await restoreCepIfUnused(state);
     await writeState(state);
-    await pruneBackups(host, P.join(host.paths.appData, 'Backups', id));
+    await pruneBackups(host, P.join(host.paths.appData, 'Backups', id), 0);
     onProgress({ phase: 'done' });
   }
 

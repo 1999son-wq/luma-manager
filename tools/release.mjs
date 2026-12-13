@@ -3,7 +3,7 @@
 //
 //   node tools/release.mjs plugin --id ID --version X.Y.Z [--mac ZIP] [--win ZIP]
 //       [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT] [--title TEXT]
-//       [--requires none|license|pro]
+//       [--requires free|license|pro]   (default: the plug-in's current level)
 //       Publish a new version of a plug-in or app that is already in the
 //       catalog (a brand-new one needs its entry first: catalog.mjs add --template).
 //       The ZIPs go to Cloudflare R2 and are served by the license server
@@ -14,7 +14,7 @@
 //       build of that version; if the Mac build is missing (no runner), offers
 //       to build it on this Mac instead.
 //
-//   node tools/release.mjs move-to-r2 [--requires none|license|pro]
+//   node tools/release.mjs move-to-r2 [--requires free|license|pro]
 //       Once: copy every plug-in ZIP the catalog still serves from GitHub
 //       Releases into R2, point the catalog at the license server, and ship
 //       it (serial +1). Release LUMA Manager 0.2.0 first: older managers
@@ -234,8 +234,9 @@ async function releasePlugin(opts) {
   const name = typeof entry.name === 'string' ? entry.name : id;
 
   const server = pkg.lumaManager.licenseUrl || die('package.json 에 lumaManager.licenseUrl 이 없습니다.');
-  const requires = opts.requires || 'license';
-  if (!['none', 'license', 'pro'].includes(requires)) die('--requires 는 none, license, pro 중 하나입니다.');
+  // Without --requires the plug-in keeps the level it has on the server.
+  const requires = opts.requires === 'none' ? 'free' : opts.requires;
+  if (requires !== undefined && !['free', 'license', 'pro'].includes(requires)) die('--requires 는 free, license, pro 중 하나입니다.');
   step(`${name} ${version} 패키지 확인과 카탈로그 기록`);
   const files = [];
   const before = catalog.serial || 0;
@@ -369,8 +370,8 @@ async function releaseManager(opts) {
 // Plug-ins still downloaded from GitHub Releases move to R2.
 async function moveToR2(opts) {
   const server = pkg.lumaManager.licenseUrl || die('package.json 에 lumaManager.licenseUrl 이 없습니다.');
-  const requires = opts.requires || 'license';
-  if (!['none', 'license', 'pro'].includes(requires)) die('--requires 는 none, license, pro 중 하나입니다.');
+  const requires = opts.requires === 'none' ? 'free' : (opts.requires || 'license');
+  if (!['free', 'license', 'pro'].includes(requires)) die('--requires 는 free, license, pro 중 하나입니다.');
   const branch = `release/move-to-r2-${Date.now()}`;
   const dir = prepareReleases(opts, branch);
   const catalogFile = path.join(dir, 'catalog.json');

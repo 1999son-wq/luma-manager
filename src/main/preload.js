@@ -13,15 +13,15 @@ contextBridge.exposeInMainWorld('luma', {
   removeAeFolder: (pluginDir) => ipcRenderer.invoke('luma:remove-ae-folder', { pluginDir }),
   license: {
     status: (refresh) => ipcRenderer.invoke('luma:license', { refresh: refresh === true }),
-    generate: () => ipcRenderer.invoke('luma:license-generate'),
-    activate: (key) => ipcRenderer.invoke('luma:license-activate', { key }),
+    legal: () => ipcRenderer.invoke('luma:license-legal'),
+    generate: (agreed) => ipcRenderer.invoke('luma:license-generate', { agreed }),
+    activate: (key, agreed) => ipcRenderer.invoke('luma:license-activate', { key, agreed }),
     deactivate: (activationId) => ipcRenderer.invoke('luma:license-deactivate', { activationId }),
-    free: (key, activationId) => ipcRenderer.invoke('luma:license-free', { key, activationId }),
-    purchase: (locale) => ipcRenderer.invoke('luma:license-purchase', { locale }),
+    free: (key, activationId, agreed) => ipcRenderer.invoke('luma:license-free', { key, activationId, agreed }),
+    purchase: (locale, agreed) => ipcRenderer.invoke('luma:license-purchase', { locale, agreed }),
   },
   copyText: (text) => ipcRenderer.invoke('luma:copy', { text }),
   open: (url) => ipcRenderer.invoke('luma:open', { url }),
-  revealBackups: () => ipcRenderer.invoke('luma:reveal-backups'),
   copyReport: (locale) => ipcRenderer.invoke('luma:report', { locale }),
   onProgress: (callback) => {
     const listener = (_event, progress) => callback(progress);

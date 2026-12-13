@@ -10,7 +10,9 @@
 //       [--template FILE]   (where to take a new plug-in's entry from; default catalog/catalog.example.json)
 //       Record one built package: checks the ZIP, finds its top folder,
 //       makes sure every component listed for the plug-in is inside, and
-//       writes url, sha256, size and version for that platform.
+//       writes url, sha256, size and version for that platform. The build it
+//       replaces moves into that platform's "previous" list, so the app can
+//       still install it (newest first, up to 20).
 //
 //   node tools/catalog.mjs manager --catalog FILE --platform mac|win --version X.Y.Z
 //       --file FILE --url HTTPS_URL [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
@@ -106,6 +108,8 @@ async function keygen(opts) {
   console.log(`Public key added to ${path.relative(process.cwd(), trustFile)}. Commit that file and rebuild the app.`);
 }
 
+const MAX_PREVIOUS = 20;
+
 async function add(opts) {
   const catalogFile = need(opts, 'catalog');
   const id = need(opts, 'plugin');
@@ -148,6 +152,12 @@ async function add(opts) {
   for (const component of build.components) {
     const wanted = root ? `${root}/${component.source}` : component.source;
     if (!names.has(wanted) && ![...names].some((n) => n.startsWith(`${wanted}/`))) die(`ZIP does not contain ${wanted}`);
+  }
+  // The version being replaced stays installable ("other versions" in the
+  // app): newest first, at most MAX_PREVIOUS, one entry per version.
+  if (build.url && build.sha256 && build.version && build.version !== version) {
+    const { previous = [], ...old } = structuredClone(build);
+    build.previous = [old, ...previous.filter((p) => p.version !== old.version && p.version !== version)].slice(0, MAX_PREVIOUS);
   }
   const bytes = fs.readFileSync(zip);
   Object.assign(build, {
