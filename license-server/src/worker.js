@@ -1,0 +1,87 @@
+// LUMA license server, a Cloudflare Worker with a D1 database (binding DB).
+//
+//   GET  /v1/config                  what the app may show (test keys, purchase)
+//   POST /v1/licenses/test           new test key (only while ALLOW_TEST_KEYS=1)
+//   POST /v1/activate                register this computer for a key
+//   POST /v1/validate                refresh the signed token of a registered computer
+//   POST /v1/deactivate              free one of the key's slots
+//   POST /v1/checkout                payment page for an in-app purchase
+//   POST /v1/claim                   pick up the key of a finished purchase
+//   POST /v1/webhooks/lemonsqueezy   payment provider callback
+//   GET  /v1/admin/stats             counts only (Authorization: Bearer ADMIN_TOKEN)
+//
+// The app calls this from its main process, never from a web page, so no
+// CORS headers are sent and browsers cannot call it cross-site.
+
+import { activate, validate, deactivate, createTestLicense, claim, stats, LicenseError, MAX_DEVICES } from './licenses.js';
+import { paymentsEnabled, createCheckout, handleWebhook } from './payments.js';
+import { sameBytes } from './crypto.js';
+
+const MAX_BODY = 16 * 1024;
+
+const json = (status, body) => new Response(JSON.stringify(body), {
+  status,
+  headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+});
+
+async function readJson(request) {
+  const type = request.headers.get('Content-Type') || '';
+  if (!type.startsWith('application/json')) throw new LicenseError('BAD_REQUEST', 'Expected JSON', 415);
+  const text = await request.text();
+  if (text.length > MAX_BODY) throw new LicenseError('BAD_REQUEST', 'Request too large', 413);
+  try {
+    const body = JSON.parse(text);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('not an object');
+    return body;
+  } catch {
+    throw new LicenseError('BAD_REQUEST', 'Invalid JSON', 400);
+  }
+}
+
+function adminAllowed(request, env) {
+  if (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 32) return false;
+  const given = new TextEncoder().encode(request.headers.get('Authorization') || '');
+  return sameBytes(given, new TextEncoder().encode(`Bearer ${env.ADMIN_TOKEN}`));
+}
+
+export async function handle(request, env, { fetchImpl } = {}) {
+  const url = new URL(request.url);
+  const route = `${request.method} ${url.pathname}`;
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  const db = env.DB;
+  try {
+    switch (route) {
+      case 'GET /v1/config':
+        return json(200, { testKeys: env.ALLOW_TEST_KEYS === '1', payments: paymentsEnabled(env), maxDevices: MAX_DEVICES });
+      case 'POST /v1/licenses/test':
+        await readJson(request);
+        return json(201, await createTestLicense(db, env, { ip }));
+      case 'POST /v1/activate':
+        return json(200, await activate(db, env, await readJson(request)));
+      case 'POST /v1/validate':
+        return json(200, await validate(db, env, await readJson(request)));
+      case 'POST /v1/deactivate':
+        return json(200, await deactivate(db, env, await readJson(request)));
+      case 'POST /v1/checkout':
+        return json(200, await createCheckout(env, await readJson(request), fetchImpl));
+      case 'POST /v1/claim':
+        return json(200, await claim(db, env, { ...(await readJson(request)), ip }));
+      case 'POST /v1/webhooks/lemonsqueezy':
+        return json(200, await handleWebhook(db, env, request));
+      case 'GET /v1/admin/stats':
+        if (!adminAllowed(request, env)) return json(404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
+        return json(200, await stats(db));
+      default:
+        return json(404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
+    }
+  } catch (error) {
+    if (error instanceof LicenseError || (error && error.code === 'SERVER_MISCONFIGURED')) {
+      const { code, message, status = 500, maxDevices, devices } = error;
+      return json(status, { error: { code, message, maxDevices, devices } });
+    }
+    console.error(route, error && error.stack ? error.stack : error);
+    return json(500, { error: { code: 'SERVER_ERROR', message: 'Something went wrong' } });
+  }
+}
+
+export default { fetch: (request, env) => handle(request, env) };

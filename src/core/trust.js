@@ -18,4 +18,12 @@ const TRUSTED_PUBLIC_KEYS = [
   // END TRUSTED KEYS
 ];
 
-module.exports = { TRUSTED_PUBLIC_KEYS };
+// Public key of the license server's token key (license-server/
+// token-public-key.pem, made by license-server/tools/setup-secrets.mjs).
+// Licensing stays off while this list or lumaManager.licenseUrl is empty.
+const LICENSE_PUBLIC_KEYS = [
+  // BEGIN LICENSE KEYS
+  // END LICENSE KEYS
+];
+
+module.exports = { TRUSTED_PUBLIC_KEYS, LICENSE_PUBLIC_KEYS };

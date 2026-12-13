@@ -14,7 +14,8 @@
   },
   "lumaManager": {
     "catalogUrl": "https://raw.githubusercontent.com/1999son-wq/luma-releases/main/catalog.json",
-    "minCatalogSerial": 0
+    "minCatalogSerial": 0,
+    "licenseUrl": ""
   },
   "devDependencies": {
     "electron": "^45.7.0",
