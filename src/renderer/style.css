@@ -71,6 +71,13 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 button.ae-pick { align-self: center; font-size: 12px; }
 
 .plugins { display: grid; gap: 12px; }
+.plan-group { display: grid; gap: 12px; }
+.plan-group + .plan-group { margin-top: 12px; }
+.plan-cards { display: grid; gap: 12px; }
+.plan-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.plan-pro .plan-title { color: #e8c46a; }
+.plan-count { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.badge.plan-pro { color: #e8c46a; border-color: rgba(232, 196, 106, .5); }
 .card { display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
 .card-main { flex: 1; min-width: 0; display: grid; gap: 8px; }
 .card-actions { display: flex; gap: 8px; flex-shrink: 0; }

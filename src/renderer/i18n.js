@@ -13,6 +13,7 @@ window.LUMA_STRINGS = {
     catalogFailed: '플러그인 목록을 불러오지 못했습니다.',
     managerUpdate: 'LUMA Manager {v} 버전이 나왔습니다.', download: '다운로드',
     installed: '설치됨', latest: '최신', notInstalled: '설치 안 됨',
+    plans: { pro: 'Pro', free: 'Free' },
     status: {
       'not-installed': '설치 안 됨', installed: '최신 버전', 'update-available': '업데이트 있음',
       broken: '파일 누락', external: '수동 설치됨', unavailable: '이 OS 미지원',
@@ -90,6 +91,7 @@ window.LUMA_STRINGS = {
     catalogFailed: 'Could not load the plug-in list.',
     managerUpdate: 'LUMA Manager {v} is available.', download: 'Download',
     installed: 'Installed', latest: 'Latest', notInstalled: 'Not installed',
+    plans: { pro: 'Pro', free: 'Free' },
     status: {
       'not-installed': 'Not installed', installed: 'Up to date', 'update-available': 'Update available',
       broken: 'Files missing', external: 'Installed manually', unavailable: 'Not available for this OS',
@@ -167,6 +169,7 @@ window.LUMA_STRINGS = {
     catalogFailed: 'プラグインリストを読み込めませんでした。',
     managerUpdate: 'LUMA Manager {v} が利用できます。', download: 'ダウンロード',
     installed: 'インストール済み', latest: '最新', notInstalled: '未インストール',
+    plans: { pro: 'Pro', free: 'Free' },
     status: {
       'not-installed': '未インストール', installed: '最新', 'update-available': 'アップデートあり',
       broken: 'ファイル不足', external: '手動インストール', unavailable: 'このOSは未対応',

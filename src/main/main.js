@@ -257,6 +257,7 @@ const licenseCall = (action, run) => async (_event, args = {}) => {
 ipcMain.handle('luma:license', licenseCall('status', ({ refresh }) => license.status({ refresh: refresh === true })));
 const agreedVersion = (agreed) => (typeof agreed === 'string' ? agreed.slice(0, 20) : undefined);
 ipcMain.handle('luma:license-legal', licenseCall('legal', () => license.legal()));
+ipcMain.handle('luma:license-plans', licenseCall('plans', () => license.plans()));
 ipcMain.handle('luma:license-generate', licenseCall('generate', ({ agreed } = {}) => license.generateTestKey(agreedVersion(agreed))));
 ipcMain.handle('luma:license-activate', licenseCall('activate', ({ key, agreed }) => license.activate(String(key || '').slice(0, 64), agreedVersion(agreed))));
 ipcMain.handle('luma:license-deactivate', licenseCall('deactivate', ({ activationId }) => license.deactivate(activationId ? String(activationId).slice(0, 64) : undefined)));

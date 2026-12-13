@@ -1,6 +1,7 @@
 // LUMA license server, a Cloudflare Worker with a D1 database (binding DB).
 //
 //   GET  /v1/config                  what the app may show (test keys, purchase)
+//   GET  /v1/plans                   download level of each plug-in (free/license/pro)
 //   POST /v1/licenses/test           new test key (only while ALLOW_TEST_KEYS=1)
 //   POST /v1/activate                register this computer for a key
 //   POST /v1/validate                refresh the signed token of a registered computer
@@ -18,7 +19,7 @@
 // CORS headers are sent and browsers cannot call it cross-site.
 
 import { activate, validate, deactivate, createTestLicense, claim, LicenseError, MAX_DEVICES } from './licenses.js';
-import { servePackage } from './packages.js';
+import { servePackage, planLevels } from './packages.js';
 import { adminStats, adminLicense, adminFind, adminRevoke, adminRelease, adminReissue, adminPutPackage, adminSetRequires } from './admin.js';
 import { privacyPage, termsPage, legalData, LEGAL_VERSION } from './pages.js';
 import { paymentsEnabled, createCheckout, handleWebhook } from './payments.js';
@@ -94,6 +95,8 @@ export async function handle(request, env, { fetchImpl } = {}) {
         const body = await readJson(request);
         return json(201, await createTestLicense(db, env, { ip, agreed: body && body.agreed }));
       }
+      case 'GET /v1/plans':
+        return json(200, await planLevels(db));
       case 'GET /v1/legal':
         return json(200, legalData(env));
       case 'POST /v1/activate':

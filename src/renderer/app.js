@@ -7,6 +7,7 @@
 
   const ui = {
     status: null,
+    plans: null,        // plug-in id -> 'free' | 'license' | 'pro' (from the license server)
     language: null,
     progress: {},       // plug-in id -> { phase, received, total }
     working: null,      // plug-in id being changed
@@ -71,7 +72,17 @@
     return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true }));
   }
 
+  // Pro and Free sections of the list. Without an answer from the license
+  // server the list stays as one.
+  async function loadPlans() {
+    const response = await api.license.plans();
+    if (response.error) return;
+    ui.plans = response.result.plugins;
+    if (ui.status) renderPlugins();
+  }
+
   async function load(refresh = false) {
+    if (refresh || !ui.plans) loadPlans();
     const response = await api.status({ refresh });
     if (response.error) { toast(errorText(response.error), 'error'); return; }
     ui.status = response.result;
@@ -309,35 +320,49 @@
       ratio != null ? `${label} ${Math.round(ratio * 100)}%` : label));
   }
 
+  const isPro = (plugin) => Boolean(ui.plans && ui.plans[plugin.id] === 'pro');
+
   function renderPlugins() {
     const box = $('plugins');
     box.replaceChildren();
-    for (const plugin of ui.status.plugins) {
-      const versions = el('div', { class: 'versions' },
-        el('span', {}, `${t().installed} `, el('b', {}, plugin.installedVersion || plugin.externalVersion || '—')),
-        plugin.latestVersion ? el('span', {}, `${t().latest} `, el('b', {}, plugin.latestVersion)) : null,
-        plugin.versions && plugin.versions.length > 1 && !['manager-too-old', 'unavailable', 'orphaned'].includes(plugin.status)
-          ? el('button', { type: 'button', class: 'link other-versions', onclick: () => openVersions(plugin) }, t().otherVersions) : null);
-      const notes = local(plugin.releaseNotes);
-      const details = notes ? el('details', {
-        open: ui.openNotes.has(plugin.id),
-        ontoggle: (event) => { if (event.target.open) ui.openNotes.add(plugin.id); else ui.openNotes.delete(plugin.id); },
-      }, el('summary', {}, t().releaseNotes), el('p', { class: 'notes' }, notes)) : null;
-      let hint = null;
-      if (plugin.status === 'external') hint = fill(t().externalNote, { v: plugin.externalVersion === 'unknown' ? '' : plugin.externalVersion });
-      if (plugin.status === 'broken') hint = t().brokenNote;
-      box.append(el('article', { class: `card status-${plugin.status}` },
-        el('div', { class: 'card-main' },
-          el('div', { class: 'title-row' },
-            el('h3', {}, local(plugin.name)),
-            el('span', { class: `badge ${plugin.status}` }, t().status[plugin.status] || plugin.status)),
-          plugin.description ? el('p', { class: 'description' }, local(plugin.description)) : null,
-          versions,
-          hint ? el('p', { class: 'hint' }, hint) : null,
-          details,
-          progressView(plugin)),
-        el('div', { class: 'card-actions' }, pluginActions(plugin))));
+    const all = ui.status.plugins;
+    const pro = all.filter(isPro);
+    if (!ui.plans || !pro.length || pro.length === all.length) {
+      for (const plugin of all) box.append(pluginCard(plugin));
+      return;
     }
+    const section = (name, list) => el('section', { class: `plan-group plan-${name}` },
+      el('h2', { class: 'plan-title' }, t().plans[name], el('span', { class: 'plan-count' }, String(list.length))),
+      el('div', { class: 'plan-cards' }, list.map(pluginCard)));
+    box.append(section('pro', pro), section('free', all.filter((p) => !isPro(p))));
+  }
+
+  function pluginCard(plugin) {
+    const versions = el('div', { class: 'versions' },
+      el('span', {}, `${t().installed} `, el('b', {}, plugin.installedVersion || plugin.externalVersion || '—')),
+      plugin.latestVersion ? el('span', {}, `${t().latest} `, el('b', {}, plugin.latestVersion)) : null,
+      plugin.versions && plugin.versions.length > 1 && !['manager-too-old', 'unavailable', 'orphaned'].includes(plugin.status)
+        ? el('button', { type: 'button', class: 'link other-versions', onclick: () => openVersions(plugin) }, t().otherVersions) : null);
+    const notes = local(plugin.releaseNotes);
+    const details = notes ? el('details', {
+      open: ui.openNotes.has(plugin.id),
+      ontoggle: (event) => { if (event.target.open) ui.openNotes.add(plugin.id); else ui.openNotes.delete(plugin.id); },
+    }, el('summary', {}, t().releaseNotes), el('p', { class: 'notes' }, notes)) : null;
+    let hint = null;
+    if (plugin.status === 'external') hint = fill(t().externalNote, { v: plugin.externalVersion === 'unknown' ? '' : plugin.externalVersion });
+    if (plugin.status === 'broken') hint = t().brokenNote;
+    return el('article', { class: `card status-${plugin.status}` },
+      el('div', { class: 'card-main' },
+        el('div', { class: 'title-row' },
+          el('h3', {}, local(plugin.name)),
+          isPro(plugin) ? el('span', { class: 'badge plan-pro' }, 'Pro') : null,
+          el('span', { class: `badge ${plugin.status}` }, t().status[plugin.status] || plugin.status)),
+        plugin.description ? el('p', { class: 'description' }, local(plugin.description)) : null,
+        versions,
+        hint ? el('p', { class: 'hint' }, hint) : null,
+        details,
+        progressView(plugin)),
+      el('div', { class: 'card-actions' }, pluginActions(plugin)));
   }
 
   function render() {

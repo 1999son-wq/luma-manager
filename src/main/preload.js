@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('luma', {
   license: {
     status: (refresh) => ipcRenderer.invoke('luma:license', { refresh: refresh === true }),
     legal: () => ipcRenderer.invoke('luma:license-legal'),
+    plans: () => ipcRenderer.invoke('luma:license-plans'),
     generate: (agreed) => ipcRenderer.invoke('luma:license-generate', { agreed }),
     activate: (key, agreed) => ipcRenderer.invoke('luma:license-activate', { key, agreed }),
     deactivate: (activationId) => ipcRenderer.invoke('luma:license-deactivate', { activationId }),
