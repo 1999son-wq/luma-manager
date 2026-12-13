@@ -84,11 +84,11 @@
 
   // ---------- actions ----------
 
-  async function runInstall(plugin, aeTargets) {
+  async function runInstall(plugin, aeTargets, version) {
     ui.working = plugin.id;
     ui.progress[plugin.id] = { phase: 'download', received: 0, total: plugin.size };
     render();
-    let response = await api.install(plugin.id, { aeTargets, allowUnsignedCep: ui.cepConsent });
+    let response = await api.install(plugin.id, { aeTargets, allowUnsignedCep: ui.cepConsent, version });
     if (response.error && response.error.code === 'CEP_CONSENT_REQUIRED') {
       const ok = await confirmDialog({
         title: t().cepTitle,
@@ -97,7 +97,7 @@
       });
       if (ok) {
         ui.cepConsent = true;
-        response = await api.install(plugin.id, { aeTargets, allowUnsignedCep: true });
+        response = await api.install(plugin.id, { aeTargets, allowUnsignedCep: true, version });
       } else {
         response = null;
       }
@@ -107,8 +107,30 @@
     // Refresh first so the card already shows the new state when the toast appears.
     await load();
     if (response && response.error) { if (!(await licenseNeeded(response.error))) toast(errorText(response.error), 'error'); }
-    else if (response) toast(fill(plugin.isApp && !plugin.touchesAe ? t().doneInstallApp : t().doneInstall, { name: local(plugin.name), v: plugin.latestVersion }), 'success');
+    else if (response) toast(fill(plugin.isApp && !plugin.touchesAe ? t().doneInstallApp : t().doneInstall, { name: local(plugin.name), v: version || plugin.latestVersion }), 'success');
     return Boolean(response && !response.error);
+  }
+
+  // "Other versions": every version the signed catalog still offers.
+  function openVersions(plugin) {
+    $('versions-title').textContent = fill(t().otherVersionsTitle, { name: local(plugin.name) });
+    $('versions-note').textContent = t().otherVersionsNote;
+    $('versions-close').textContent = t().license.close;
+    const blocked = Boolean(ui.working) || (ui.status.aeRunning && plugin.touchesAe !== false);
+    $('versions-list').replaceChildren(...plugin.versions.map((v, index) => {
+      const installed = v.version === plugin.installedVersion;
+      return el('li', {},
+        el('span', {}, el('b', {}, v.version),
+          index === 0 ? el('span', { class: 'tag' }, t().versionLatest) : null,
+          installed ? el('span', { class: 'tag installed' }, t().versionInstalled) : null,
+          v.size ? el('span', { class: 'muted' }, v.size < 1e6 ? ` ${Math.max(1, Math.round(v.size / 1e3))} KB` : ` ${(v.size / 1e6).toFixed(1)} MB`) : null),
+        el('button', { type: 'button', class: index === 0 ? 'primary' : 'ghost', disabled: blocked || installed, onclick: (event) => {
+          event.preventDefault();
+          $('versions-dialog').close();
+          runInstall(plugin, plugin.installedVersion ? undefined : ui.selectedTargets, index === 0 ? undefined : v.version);
+        } }, t().installThis));
+    }));
+    $('versions-dialog').showModal();
   }
 
   async function runUninstall(plugin) {
@@ -293,7 +315,9 @@
     for (const plugin of ui.status.plugins) {
       const versions = el('div', { class: 'versions' },
         el('span', {}, `${t().installed} `, el('b', {}, plugin.installedVersion || plugin.externalVersion || '—')),
-        plugin.latestVersion ? el('span', {}, `${t().latest} `, el('b', {}, plugin.latestVersion)) : null);
+        plugin.latestVersion ? el('span', {}, `${t().latest} `, el('b', {}, plugin.latestVersion)) : null,
+        plugin.versions && plugin.versions.length > 1 && !['manager-too-old', 'unavailable', 'orphaned'].includes(plugin.status)
+          ? el('button', { type: 'button', class: 'link other-versions', onclick: () => openVersions(plugin) }, t().otherVersions) : null);
       const notes = local(plugin.releaseNotes);
       const details = notes ? el('details', {
         open: ui.openNotes.has(plugin.id),
@@ -320,11 +344,10 @@
     if (!ui.status) return;
     const s = ui.status;
     document.documentElement.lang = ui.language;
-    $('language').value = ui.language;
     $('refresh').textContent = t().refresh;
     $('targets-title').textContent = t().aeTargets;
     $('targets-note').textContent = t().targetsNote;
-    $('open-backups').textContent = t().openBackups;
+    $('open-settings').textContent = t().settings;
     $('copy-report').textContent = t().copyReport;
     $('version').textContent = `LUMA Manager ${s.managerVersion}`;
     const updates = s.plugins.filter((p) => p.status === 'update-available').length;
@@ -345,7 +368,8 @@
 
   // skipped: "나중에 등록" was pressed; the gate stays away until a download
   // needs a license or the footer button is pressed.
-  const lic = { status: null, view: 'start', created: null, pendingKey: null, error: null, busy: false, skipped: false, help: false };
+  const lic = { status: null, view: 'start', created: null, pendingKey: null, error: null, busy: false, skipped: false, help: false,
+    agreed: false, legal: null, legalError: null, legalTab: 'terms' };
 
   // A download the license server refused: bring the gate back.
   const LICENSE_DOWNLOAD_CODES = ['LICENSE_REQUIRED', 'LICENSE_EXPIRED', 'NOT_ACTIVATED', 'REVOKED'];
@@ -361,9 +385,16 @@
     const response = await api.license.status(refresh);
     if (response.error) { lic.status = { enabled: false }; return; }
     lic.status = response.result;
+    if (lic.status.enabled && !lic.status.registered && !lic.legal) loadLegal();
     if (lic.status.notice && ['REVOKED', 'NOT_ACTIVATED', 'UNKNOWN_KEY'].includes(lic.status.notice.code)) {
       toast(t().license.removed, 'error');
     }
+    renderLicense();
+  }
+
+  async function loadLegal() {
+    const response = await api.license.legal();
+    if (response.error) lic.legalError = response.error; else { lic.legal = response.result; lic.legalError = null; }
     renderLicense();
   }
 
@@ -427,10 +458,42 @@
     const config = s.config || {};
     // Shown under every start screen: skip for now, lost key, legal pages.
     const later = el('button', { type: 'button', class: 'link', disabled: lic.busy, onclick: () => { lic.skipped = true; lic.error = null; lic.help = false; renderLicense(); } }, L.later);
-    const legal = el('p', { class: 'gate-legal' },
-      config.privacyUrl ? el('button', { type: 'button', class: 'link', onclick: () => api.open(config.privacyUrl) }, L.privacy) : null,
-      config.privacyUrl && config.termsUrl ? ' · ' : null,
-      config.termsUrl ? el('button', { type: 'button', class: 'link', onclick: () => api.open(config.termsUrl) }, L.terms) : null);
+    // Terms of use and privacy policy, readable here; creating, registering
+    // or buying a key stays disabled until the box is ticked.
+    const needsAgree = [];
+    const gated = (button) => { button.disabled = button.disabled || !lic.agreed; needsAgree.push(button); return button; };
+    const agreement = () => {
+      const tabs = el('div', { class: 'legal-tabs', role: 'tablist' }, ['terms', 'privacy'].map((name) => el('button', {
+        type: 'button', role: 'tab', class: lic.legalTab === name ? 'active' : '', 'aria-selected': lic.legalTab === name ? 'true' : 'false',
+        onclick: () => { lic.legalTab = name; renderLicense(); },
+      }, L[name])));
+      const doc = lic.legal && lic.legal[lic.legalTab];
+      const url = lic.legalTab === 'terms' ? config.termsUrl : config.privacyUrl;
+      const text = el('div', { class: 'legal-text', tabindex: '0' });
+      if (doc) {
+        text.append(el('h4', {}, doc.title));
+        for (const [type, ...rest] of doc.blocks || []) {
+          if (type === 'h') text.append(el('h5', {}, rest[0]));
+          else if (type === 'p') text.append(el('p', {}, rest[0]));
+          else if (type === 'table') {
+            const [header, ...rows] = rest;
+            text.append(el('table', {}, el('tr', {}, header.map((c) => el('th', {}, c))), rows.map((r) => el('tr', {}, r.map((c) => el('td', {}, c))))));
+          }
+        }
+      } else {
+        text.append(el('p', {}, lic.legalError ? L.legalFailed : L.working));
+      }
+      const web = url ? el('button', { type: 'button', class: 'link legal-web', onclick: () => api.open(url) }, L.legalOpenWeb) : null;
+      const box = el('input', { type: 'checkbox', id: 'agree-box', checked: lic.agreed, onchange: (event) => {
+        lic.agreed = event.target.checked;
+        for (const button of needsAgree) button.disabled = lic.busy || !lic.agreed;
+        hint.hidden = lic.agreed;
+      } });
+      const hint = el('p', { class: 'gate-hint' }, L.agreeFirst);
+      hint.hidden = lic.agreed;
+      return el('div', { class: 'legal' }, tabs, text, web, el('label', { class: 'agree', for: 'agree-box' }, box, el('span', {}, L.agree)), hint);
+    };
+    const agreedVersion = () => (lic.legal && lic.legal.version) || config.legalVersion || undefined;
     const lostKey = lic.help
       ? el('p', { class: 'gate-help' }, config.supportEmail ? fill(L.lostKeyBody, { email: config.supportEmail }) : L.lostKeyNoEmail)
       : el('button', { type: 'button', class: 'link', onclick: () => { lic.help = true; renderLicense(); } }, L.lostKey);
@@ -447,7 +510,7 @@
         el('ul', { class: 'device-list' }, (lic.limitDevices || []).map((d) => el('li', {},
           el('span', {}, d.name, el('div', { class: 'meta' }, deviceMeta(d))),
           el('button', { type: 'button', disabled: lic.busy, onclick: async () => {
-            const result = await licenseAction(() => api.license.free(lic.pendingKey, d.activationId));
+            const result = await licenseAction(() => api.license.free(lic.pendingKey, d.activationId, agreedVersion()));
             if (result) { lic.view = 'start'; lic.status = result; renderLicense(); toast(L.registered, 'success'); }
           } }, L.release)))),
         el('div', { class: 'gate-actions' }, el('button', { type: 'button', class: 'ghost', onclick: () => { lic.view = 'enter'; renderLicense(); } }, L.back)));
@@ -472,45 +535,63 @@
       const input = el('input', { class: 'key-input', placeholder: 'LUMA-XXXXX-XXXXX-XXXXX-XXXXX', autocomplete: 'off', spellcheck: 'false', 'aria-label': L.keyLabel, value: lic.pendingKey || '' });
       const submit = async () => {
         lic.pendingKey = input.value.trim();
-        if (!lic.pendingKey) return;
-        const result = await licenseAction(() => api.license.activate(lic.pendingKey));
+        if (!lic.pendingKey || !lic.agreed) return;
+        const result = await licenseAction(() => api.license.activate(lic.pendingKey, agreedVersion()));
         if (result) { lic.status = result; lic.view = 'start'; renderLicense(); toast(L.registered, 'success'); }
       };
       input.addEventListener('keydown', (event) => { if (event.key === 'Enter') submit(); });
+      body.append(agreement());
       actions.append(input,
-        el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: submit }, lic.busy ? L.working : L.register),
+        gated(el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: submit }, lic.busy ? L.working : L.register)),
         el('button', { type: 'button', class: 'ghost', disabled: lic.busy, onclick: () => { lic.view = 'start'; lic.error = null; renderLicense(); } }, L.back),
         lostKey);
       body.append(actions);
       setTimeout(() => input.focus(), 0);
       return;
     }
+    body.append(agreement());
     if (config.testKeys) {
-      actions.append(el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: async () => {
-        const result = await licenseAction(() => api.license.generate());
+      actions.append(gated(el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: async () => {
+        if (!lic.agreed) return;
+        const result = await licenseAction(() => api.license.generate(agreedVersion()));
         if (result) { lic.status = result; lic.created = result.key; lic.view = 'created'; renderLicense(); }
-      } }, lic.busy ? L.working : L.generate));
+      } }, lic.busy ? L.working : L.generate)));
     }
     if (config.payments) {
-      actions.append(el('button', { type: 'button', class: config.testKeys ? '' : 'primary', disabled: lic.busy, onclick: async () => {
+      actions.append(gated(el('button', { type: 'button', class: config.testKeys ? '' : 'primary', disabled: lic.busy, onclick: async () => {
+        if (!lic.agreed) return;
         lic.view = 'purchasing'; lic.error = null; renderLicense();
-        const result = await licenseAction(() => api.license.purchase(ui.language));
+        const result = await licenseAction(() => api.license.purchase(ui.language, agreedVersion()));
         if (result) { lic.status = result; lic.created = result.key; lic.view = 'created'; renderLicense(); }
-      } }, L.buy));
+      } }, L.buy)));
     }
     actions.append(el('button', { type: 'button', class: 'link', disabled: lic.busy, onclick: () => { lic.view = 'enter'; lic.error = null; renderLicense(); } }, L.haveKey), later);
-    body.append(actions, legal);
+    body.append(actions);
   }
 
-  function renderLicenseDialog() {
+  // 환경설정: language and license.
+  function renderSettingsDialog() {
     const s = lic.status;
     const L = t().license;
+    $('settings-title').textContent = t().settings;
+    $('language-title').textContent = t().language;
+    $('language').value = ui.language;
     $('license-title').textContent = L.manageTitle;
     $('license-close').textContent = L.close;
+    $('license-section').hidden = !(s && s.enabled);
     const dialogBody = $('license-body');
     dialogBody.replaceChildren();
     const body = { append: (...nodes) => dialogBody.append(...nodes.filter(Boolean)) };
-    if (!s || !s.registered) return;
+    if (!s || !s.enabled) return;
+    if (!s.registered) {
+      body.append(el('p', { class: 'note' }, L.noLicense), el('button', { type: 'button', class: 'primary', onclick: (event) => {
+        event.preventDefault();
+        $('settings-dialog').close();
+        lic.skipped = false; lic.view = 'start'; lic.error = null;
+        loadLicense(false);
+      } }, L.registerLater));
+      return;
+    }
     body.append(
       el('div', { class: 'license-row' }, el('span', {}, L.plan), el('strong', {}, planName(s.plan))),
       keyBox(s.key, { hideable: true }),
@@ -523,7 +604,7 @@
           const response = await api.license.deactivate(d.activationId);
           if (response.error) { toast(errorText(response.error), 'error'); return; }
           lic.status = response.result;
-          if (!lic.status.registered) $('license-dialog').close();
+          if (!lic.status.registered) $('settings-dialog').close();
           renderLicense();
         } }, L.release)))),
       s.persisted === false ? el('p', { class: 'note' }, L.notPersisted) : null);
@@ -531,11 +612,8 @@
 
   function renderLicense() {
     const s = lic.status;
-    const button = $('open-license');
-    button.hidden = !(s && s.enabled);
-    button.textContent = s && s.registered ? t().license.footer : t().license.registerLater;
     renderGate();
-    if ($('license-dialog').open) renderLicenseDialog();
+    if ($('settings-dialog').open) renderSettingsDialog();
   }
 
   // ---------- wiring ----------
@@ -547,17 +625,14 @@
   });
   $('refresh').addEventListener('click', () => load(true));
   $('update-all').addEventListener('click', updateAll);
-  $('open-backups').addEventListener('click', () => api.revealBackups());
   $('copy-report').addEventListener('click', copyReport);
-  $('open-license').addEventListener('click', () => {
-    if (lic.status && !lic.status.registered) { lic.skipped = false; lic.view = 'start'; loadLicense(false); return; }
-    lic.revealKey = false; renderLicenseDialog(); $('license-dialog').showModal();
-  });
-  $('license-dialog').addEventListener('close', () => { lic.revealKey = false; });
+  $('open-settings').addEventListener('click', () => { lic.revealKey = false; renderSettingsDialog(); $('settings-dialog').showModal(); });
+  $('settings-dialog').addEventListener('close', () => { lic.revealKey = false; });
   $('language').addEventListener('change', async (event) => {
     ui.language = event.target.value;
     await api.saveSettings({ language: ui.language });
     render();
+    renderSettingsDialog();
   });
   // Pick up AE being opened/closed and new installs without a manual refresh.
   setInterval(() => { if (!ui.working && document.visibilityState === 'visible') load(false); }, 8000);

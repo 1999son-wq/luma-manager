@@ -11,10 +11,8 @@
   <header class="topbar">
     <div class="brand"><img class="mark" src="assets/logo-mark.svg" alt="" aria-hidden="true"><span>LUMA Manager</span></div>
     <div class="actions">
-      <select id="language" aria-label="Language">
-        <option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option>
-      </select>
       <button id="refresh" class="ghost" type="button"></button>
+      <button id="open-settings" class="ghost" type="button"></button>
       <button id="update-all" class="primary" type="button" hidden></button>
     </div>
   </header>
@@ -31,7 +29,7 @@
     <section id="plugins" class="plugins" aria-live="polite"></section>
 
     <footer class="footer">
-      <span class="footer-links"><button id="open-license" class="link" type="button" hidden></button><button id="open-backups" class="link" type="button"></button><button id="copy-report" class="link" type="button"></button></span>
+      <span class="footer-links"><button id="copy-report" class="link" type="button"></button></span>
       <span id="version" class="muted"></span>
     </footer>
   </main>
@@ -44,11 +42,29 @@
     </div>
   </div>
 
-  <dialog id="license-dialog">
+  <dialog id="settings-dialog">
     <form method="dialog">
-      <h3 id="license-title"></h3>
-      <div id="license-body"></div>
+      <h3 id="settings-title"></h3>
+      <section class="settings-section">
+        <h4 id="language-title"></h4>
+        <select id="language" aria-labelledby="language-title">
+          <option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option>
+        </select>
+      </section>
+      <section class="settings-section" id="license-section" hidden>
+        <h4 id="license-title"></h4>
+        <div id="license-body"></div>
+      </section>
       <div class="dialog-actions"><button value="close" id="license-close" class="ghost"></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="versions-dialog">
+    <form method="dialog">
+      <h3 id="versions-title"></h3>
+      <p id="versions-note" class="note"></p>
+      <ul id="versions-list" class="versions-list"></ul>
+      <div class="dialog-actions"><button value="close" id="versions-close" class="ghost"></button></div>
     </form>
   </dialog>
 

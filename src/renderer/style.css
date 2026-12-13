@@ -121,8 +121,7 @@ dialog p { color: #c5c8cf; line-height: 1.55; margin: 10px 0 18px; }
 .gate-box p { color: #c5c8cf; line-height: 1.6; margin: 0 0 18px; white-space: pre-line; }
 .gate-actions { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
 .gate-actions button { padding: 10px 14px; }
-.gate-legal { margin: 16px 0 0 !important; font-size: 12px; color: var(--muted, #8a8f99) !important; }
-.gate-legal .link, .gate-help { font-size: 12px; }
+.gate-help { font-size: 12px; }
 .gate-help { margin: 4px 0 0 !important; color: #c5c8cf; }
 .gate-error { color: var(--error); font-size: 13px; margin: -6px 0 14px; white-space: pre-line; }
 .key-box { display: flex; align-items: center; gap: 8px; justify-content: space-between; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 14px; }
@@ -132,7 +131,36 @@ dialog p { color: #c5c8cf; line-height: 1.55; margin: 10px 0 18px; }
 .device-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .device-list .meta { font-size: 12px; color: var(--muted); }
 .license-row { display: flex; justify-content: space-between; gap: 12px; margin: 8px 0; color: #c5c8cf; }
-#license-dialog { width: min(460px, calc(100% - 40px)); }
+#settings-dialog { width: min(460px, calc(100% - 40px)); }
 .key-actions { display: inline-flex; gap: 6px; flex-shrink: 0; }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; padding: 6px 8px; }
 .key-box code.masked { color: var(--muted); letter-spacing: 1px; user-select: none; }
+
+/* 환경설정 */
+.settings-section { border-top: 1px solid var(--line); padding: 14px 0 6px; }
+.settings-section:first-of-type { border-top: 0; padding-top: 4px; }
+.settings-section h4 { margin: 0 0 10px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.settings-section select { min-width: 160px; }
+
+/* Other versions */
+.other-versions { font-size: 12px; }
+.versions-list { list-style: none; padding: 0; margin: 0 0 16px; display: flex; flex-direction: column; gap: 8px; min-width: 320px; }
+.versions-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.versions-list .tag { margin-left: 8px; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(127, 140, 255, .18); color: #b9c0ff; }
+.versions-list .tag.installed { background: rgba(80, 200, 120, .16); color: #8fe0a8; }
+
+/* Terms and privacy inside the license screen */
+.legal { text-align: left; margin: 0 0 16px; }
+.legal-tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+.legal-tabs button { padding: 5px 10px; font-size: 12px; border-radius: 8px; background: transparent; border: 1px solid var(--line); color: var(--muted); }
+.legal-tabs button.active { color: var(--text); border-color: #7f8cff; }
+.legal-text { max-height: 170px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(0, 0, 0, .18); font-size: 12px; }
+.legal-text h4 { margin: 0 0 6px; font-size: 13px; }
+.legal-text h5 { margin: 10px 0 4px; font-size: 12px; }
+.gate-box .legal-text p { margin: 0 0 6px; font-size: 12px; line-height: 1.55; text-align: left; }
+.legal-text table { border-collapse: collapse; width: 100%; margin: 4px 0 8px; }
+.legal-text th, .legal-text td { border: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; font-size: 11px; }
+.legal-web { font-size: 11px; margin-top: 4px; }
+.agree { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; cursor: pointer; }
+.gate-box .gate-hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; text-align: left; }
+.gate-box { width: min(520px, 100%); }

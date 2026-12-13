@@ -195,17 +195,27 @@ function createLicenseClient({
     return view(data, { config: data && data.key ? undefined : await config(), notice });
   }
 
-  async function activate(keyInput) {
+  // agreed: the version of the terms and privacy policy the user accepted
+  // in the app (from legal()); the server records it.
+  const agreement = (agreed) => (typeof agreed === 'string' && agreed ? { agreed: agreed.slice(0, 20) } : {});
+
+  async function activate(keyInput, agreed) {
     if (!enabled) throw fail('LICENSE_DISABLED', 'Licensing is not enabled');
     const key = String(keyInput || '').trim();
-    const result = await call('POST', '/v1/activate', { key, ...(await deviceBody()) });
+    const result = await call('POST', '/v1/activate', { key, ...(await deviceBody()), ...agreement(agreed) });
     return view(await remember(normalize(key), result));
   }
 
-  async function generateTestKey() {
+  async function generateTestKey(agreed) {
     if (!enabled) throw fail('LICENSE_DISABLED', 'Licensing is not enabled');
-    const { key } = await call('POST', '/v1/licenses/test', {});
-    return { ...(await activate(key)), created: true };
+    const { key } = await call('POST', '/v1/licenses/test', agreement(agreed));
+    return { ...(await activate(key, agreed)), created: true };
+  }
+
+  // The terms of use and privacy policy, as plain text blocks to show in the app.
+  async function legal() {
+    if (!enabled) throw fail('LICENSE_DISABLED', 'Licensing is not enabled');
+    return call('GET', '/v1/legal');
   }
 
   async function deactivate(activationId) {
@@ -224,17 +234,17 @@ function createLicenseClient({
 
   // Frees a slot of a key that is not registered here yet (the "already on
   // two computers" screen), then registers this computer.
-  async function freeAndActivate(keyInput, activationId) {
+  async function freeAndActivate(keyInput, activationId, agreed) {
     await call('POST', '/v1/deactivate', { key: String(keyInput || '').trim(), activationId: String(activationId) });
-    return activate(keyInput);
+    return activate(keyInput, agreed);
   }
 
   // In-app purchase: open the returned URL in the browser, then poll claim().
-  async function startCheckout(locale) {
+  async function startCheckout(locale, agreed) {
     const claim = crypto.randomBytes(24).toString('base64url');
     const { url } = await call('POST', '/v1/checkout', { claim, locale });
     const data = (await load()) || {};
-    await save({ ...data, pendingClaim: claim });
+    await save({ ...data, pendingClaim: claim, pendingAgreed: agreement(agreed).agreed });
     return { url };
   }
 
@@ -245,7 +255,7 @@ function createLicenseClient({
     for (let i = 0; i < attempts; i++) {
       const result = await call('POST', '/v1/claim', { claim });
       if (!result.pending) {
-        const activated = await activate(result.key);
+        const activated = await activate(result.key, data.pendingAgreed);
         return { ...activated, purchased: true };
       }
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
@@ -283,7 +293,7 @@ function createLicenseClient({
     };
   }
 
-  return { enabled, status, activate, downloadHeaders, summary, generateTestKey, deactivate, freeAndActivate, startCheckout, claimPurchase, verifyToken, getDeviceId };
+  return { enabled, status, activate, downloadHeaders, summary, legal, generateTestKey, deactivate, freeAndActivate, startCheckout, claimPurchase, verifyToken, getDeviceId };
 }
 
 // Same rules as the server: case, spaces and dashes do not matter.

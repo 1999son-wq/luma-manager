@@ -148,8 +148,9 @@ test('install, update and uninstall with backups', async () => {
   await manager.install('luma-color', { allowUnsignedCep: true });
   assert.match(fs.readFileSync(plugin2024, 'utf8'), /1\.0\.13/);
   assert.match(fs.readFileSync(panel, 'utf8'), /1\.0\.13/);
+  // Old files are kept only until the update has gone through.
   const backups = path.join(root, 'Users/tester/Library/Application Support/LUMA Manager/Backups/luma-color');
-  assert.equal(fs.readdirSync(backups).length, 1);
+  assert.equal(fs.readdirSync(backups).length, 0);
 
   // Deselecting AE 2025 retires the copy there.
   const pluginDir2024 = path.dirname(path.dirname(path.dirname(plugin2024)));
@@ -167,7 +168,7 @@ test('install, update and uninstall with backups', async () => {
   assert.ok(!fs.existsSync(plugin2024));
   assert.ok(!fs.existsSync(panel));
   assert.equal((await manager.getStatus()).plugins[0].status, 'not-installed');
-  assert.ok(fs.readdirSync(backups).length <= 3);
+  assert.equal(fs.readdirSync(backups).length, 0);
 });
 
 test('detects a version installed without the manager', async () => {
@@ -261,11 +262,11 @@ test('privileged helper verifies everything itself', async () => {
   assert.ok(!fs.existsSync(path.join(plugins, 'LUMAColorPanel')));
   assert.equal(fs.readFileSync(victim, 'utf8'), 'keep');
 
-  // Uninstall moves it into the helper's own backup folder.
+  // Uninstall removes it; the helper keeps no backup once it has gone through.
   await run({ action: 'uninstall', zip: undefined, removeDests: [path.join(plugins, 'LUMA Color.plugin')] });
   assert.ok(!fs.existsSync(path.join(plugins, 'LUMA Color.plugin')));
   const backups = path.join(root, 'Library/Application Support/LUMA Manager/Backups/luma-color');
-  assert.equal(fs.readdirSync(backups).length, 1);
+  assert.equal(fs.readdirSync(backups).length, 0);
 
   // A Plug-ins folder redirected by a link is not a target.
   const elsewhere = path.join(root, 'elsewhere');
@@ -456,6 +457,29 @@ test('a component type from a newer manager asks for an update instead of breaki
   assert.equal(status.catalogError, null);
   assert.equal(status.plugins.find((p) => p.id === 'future').status, 'manager-too-old');
   await assert.rejects(manager.install('future'), { code: 'MANAGER_TOO_OLD' });
+});
+
+test('an earlier version from the catalog can be installed instead of the latest', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, ['2024']);
+  const v13 = await colorPackage(root, '1.0.13');
+  const v14 = await colorPackage(root, '1.0.14');
+  const plugin = colorPlugin(v14, '1.0.14');
+  plugin.platforms.mac.version = '1.0.14';
+  plugin.platforms.mac.previous = [{ ...colorPlugin(v13, '1.0.13').platforms.mac, version: '1.0.13' }];
+  const manager = newManager(host, await writeCatalog(root, [plugin]));
+  await manager.loadCatalog();
+  assert.deepEqual((await manager.getStatus()).plugins[0].versions.map((v) => v.version), ['1.0.14', '1.0.13']);
+
+  await manager.install('luma-color', { allowUnsignedCep: true, version: '1.0.13' });
+  const plugin2024 = path.join(root, 'Applications/Adobe After Effects 2024/Plug-ins/LUMA Color.plugin/Contents/Info.plist');
+  assert.match(fs.readFileSync(plugin2024, 'utf8'), /1\.0\.13/);
+  const status = (await manager.getStatus()).plugins[0];
+  assert.deepEqual([status.installedVersion, status.status], ['1.0.13', 'update-available']);
+
+  await manager.install('luma-color', { allowUnsignedCep: true });
+  assert.match(fs.readFileSync(plugin2024, 'utf8'), /1\.0\.14/);
+  await assert.rejects(manager.install('luma-color', { version: '0.9.0' }), { code: 'VERSION_NOT_FOUND' });
 });
 
 test('a platform build can carry its own version', async () => {

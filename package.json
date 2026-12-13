@@ -1,7 +1,7 @@
 {
   "name": "luma-manager",
   "productName": "LUMA Manager",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Install and update LUMA plug-ins for After Effects",
   "private": true,
   "main": "src/main/main.js",
@@ -70,6 +70,8 @@
       "oneClick": false,
       "perMachine": true,
       "allowToChangeInstallationDirectory": true,
+      "multiLanguageInstaller": true,
+      "installerLanguages": ["en_US", "ko_KR", "ja_JP"],
       "artifactName": "LUMA-Manager-Setup-${version}.${ext}"
     },
     "electronFuses": {
