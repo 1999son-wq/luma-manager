@@ -422,7 +422,7 @@ function createManager({
       };
       // An update from an unsigned to a signed panel may leave no plug-in
       // that needs PlayerDebugMode.
-      await restoreCepIfUnused(state);
+      await restoreCepIfUnused(state, { replacedUnsigned: !!previous && previous.components.some(isUnsignedCep) && !installedComponents.some(isUnsignedCep) });
       await writeState(state);
       // The old files were kept only to undo a failed install.
       await pruneBackups(host, P.join(host.paths.appData, 'Backups', id), 0);
@@ -482,13 +482,29 @@ function createManager({
     return target;
   }
 
-  // Put CEP back the way it was once no installed plug-in has an unsigned
-  // panel (signed panels do not need PlayerDebugMode).
-  async function restoreCepIfUnused(state) {
-    if (!state.cepPrevious) return;
-    const unsignedLeft = Object.values(state.plugins).some((p) => p.components.some((c) => c.type === 'cep-extension' && !c.signed));
-    if (unsignedLeft) return;
-    for (const [version, value] of Object.entries(state.cepPrevious)) if (value !== '1') await host.setCepDebugMode(Number(version), value);
+  // Once no installed LUMA plug-in has an unsigned panel (signed panels load
+  // without PlayerDebugMode), turn PlayerDebugMode back off. A version the
+  // manager turned on goes back to its earlier value. One that was already on
+  // (LUMA's old installers turned it on themselves) goes off too, unless
+  // another unsigned CEP extension is installed that still needs it.
+  // `replacedUnsigned`: this install or uninstall took an unsigned LUMA panel away.
+  const isUnsignedCep = (c) => c.type === 'cep-extension' && !c.signed;
+  async function restoreCepIfUnused(state, { replacedUnsigned = false } = {}) {
+    if (!state.cepPrevious && !replacedUnsigned) return;
+    if (Object.values(state.plugins).some((p) => p.components.some(isUnsignedCep))) return;
+    const previous = state.cepPrevious || {};
+    const versions = [...new Set([11, 12, ...Object.keys(previous).map(Number)])];
+    let othersNeedIt = null;
+    for (const version of versions) {
+      const before = Object.prototype.hasOwnProperty.call(previous, version) ? previous[version] : '1';
+      if (before !== '1') {
+        await host.setCepDebugMode(version, before);
+        continue;
+      }
+      if (othersNeedIt === null) othersNeedIt = (await host.findUnsignedCepExtensions()).length > 0;
+      if (othersNeedIt) continue;
+      if ((await host.getCepDebugMode(version)) === '1') await host.setCepDebugMode(version, '0');
+    }
     delete state.cepPrevious;
   }
 
@@ -503,7 +519,7 @@ function createManager({
     }));
     await execute(ops, { action: 'uninstall', pluginId: id, onProgress });
     delete state.plugins[id];
-    await restoreCepIfUnused(state);
+    await restoreCepIfUnused(state, { replacedUnsigned: installed.components.some(isUnsignedCep) });
     await writeState(state);
     await pruneBackups(host, P.join(host.paths.appData, 'Backups', id), 0);
     onProgress({ phase: 'done' });

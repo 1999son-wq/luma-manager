@@ -255,6 +255,91 @@ test('PlayerDebugMode is restored once the last unsigned panel becomes signed', 
   assert.equal(cep.log.length, before, 'nothing left to restore');
 });
 
+// A second plug-in with its own panel (com.luma.particles.panel).
+async function particlesPackage(dir, version, { signature = true } = {}) {
+  const files = { [`P-${version}/com.luma.particles.panel/CSXS/manifest.xml`]: manifest(version) };
+  if (signature) files[`P-${version}/com.luma.particles.panel/META-INF/signatures.xml`] = '<signatures/>';
+  return makePackage(dir, `particles-${version}-${signature}`, files);
+}
+function particlesPlugin(pkg, version, signed) {
+  return {
+    id: 'luma-particles', name: 'LUMA Particles', version,
+    platforms: { mac: { url: pkg.url, sha256: pkg.sha256, size: pkg.size, root: `P-${version}`,
+      components: [{ type: 'cep-extension', source: 'com.luma.particles.panel', signed }] } },
+  };
+}
+
+test('PlayerDebugMode that was already on goes off once the last unsigned panel becomes signed', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, ['2024']);
+  // On before the manager (LUMA's old installers turned it on).
+  const cep = fakeCepSettings(host, { 11: '1', 12: '1' });
+  const pkgs = {
+    toolkit: [await toolkitPackage(root, '0.2.9', { signature: false }), await toolkitPackage(root, '0.3.0')],
+    particles: [await particlesPackage(root, '0.1.0', { signature: false }), await particlesPackage(root, '0.1.1')],
+  };
+  const catalogWith = (t, p) => writeCatalog(root, [
+    t ? toolkitPlugin(pkgs.toolkit[1], '0.3.0', true) : toolkitPlugin(pkgs.toolkit[0], '0.2.9', false),
+    p ? particlesPlugin(pkgs.particles[1], '0.1.1', true) : particlesPlugin(pkgs.particles[0], '0.1.0', false),
+  ]);
+  const manager = newManager(host, await catalogWith(false, false));
+  await manager.loadCatalog();
+  await manager.install('luma-toolkit');
+  await manager.install('luma-particles');
+  assert.deepEqual(cep.writes(), [], 'already on: nothing to write');
+
+  // One of two updated: the other still needs it.
+  await catalogWith(true, false);
+  await manager.loadCatalog();
+  await manager.install('luma-toolkit');
+  assert.deepEqual(cep.values, { 11: '1', 12: '1' });
+
+  // The last one updated: off.
+  await catalogWith(true, true);
+  await manager.loadCatalog();
+  await manager.install('luma-particles');
+  assert.deepEqual(cep.values, { 11: '0', 12: '0' });
+  assert.equal((await manager.readState()).cepPrevious, undefined);
+
+  // Signed from here on: later updates and removals leave it alone.
+  const before = cep.log.length;
+  await manager.uninstall('luma-toolkit');
+  await manager.install('luma-particles');
+  assert.equal(cep.log.length, before);
+});
+
+test('PlayerDebugMode stays on while another unsigned CEP extension needs it', async () => {
+  const root = await tempDir();
+  const host = await fakeMac(root, ['2024']);
+  const cep = fakeCepSettings(host, { 11: '1', 12: '1' });
+  const other = path.join(root, 'Users/tester/Library/Application Support/Adobe/CEP/extensions/com.example.panel/CSXS');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'manifest.xml'), manifest('1.0.0'));
+  // A signed extension in the system folder does not count.
+  const adobe = path.join(root, 'Library/Application Support/Adobe/CEP/extensions/com.adobe.signed');
+  fs.mkdirSync(path.join(adobe, 'CSXS'), { recursive: true });
+  fs.mkdirSync(path.join(adobe, 'META-INF'), { recursive: true });
+  fs.writeFileSync(path.join(adobe, 'CSXS/manifest.xml'), manifest('1.0.0'));
+  fs.writeFileSync(path.join(adobe, 'META-INF/signatures.xml'), '<signatures/>');
+  assert.deepEqual((await host.findUnsignedCepExtensions()).map((p) => path.basename(p)), ['com.example.panel']);
+
+  const unsigned = await toolkitPackage(root, '0.2.9', { signature: false });
+  const signed = await toolkitPackage(root, '0.3.0');
+  const manager = newManager(host, await writeCatalog(root, [toolkitPlugin(unsigned, '0.2.9', false)]));
+  await manager.loadCatalog();
+  await manager.install('luma-toolkit');
+  await writeCatalog(root, [toolkitPlugin(signed, '0.3.0', true)]);
+  await manager.loadCatalog();
+  await manager.install('luma-toolkit');
+  assert.deepEqual(cep.values, { 11: '1', 12: '1' });
+  assert.deepEqual(cep.writes(), []);
+
+  // With that panel gone too, the next unsigned-to-signed change turns it off.
+  fs.rmSync(path.dirname(other), { recursive: true });
+  await manager.uninstall('luma-toolkit');
+  assert.deepEqual(cep.writes(), [], 'the removed toolkit was already signed');
+});
+
 test('detects a version installed without the manager', async () => {
   const root = await tempDir();
   const host = await fakeMac(root);
