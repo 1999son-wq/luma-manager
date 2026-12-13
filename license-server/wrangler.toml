@@ -18,4 +18,4 @@ CHECKOUT_DONE_URL = ""
 binding = "DB"
 database_name = "luma-license"
 # Filled in by: npx wrangler d1 create luma-license
-database_id = "REPLACE_WITH_DATABASE_ID"
+database_id = "88bc7d95-9724-4ad1-8cb5-d3aa218ddc1f"

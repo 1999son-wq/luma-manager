@@ -63,7 +63,8 @@ const manager = createManager({
 const devLicense = !app.isPackaged && process.env.LUMA_LICENSE_URL;
 const license = createLicenseClient({
   host,
-  serverUrl: devLicense ? process.env.LUMA_LICENSE_URL : pkg.lumaManager.licenseUrl,
+  // A fake folder tree (tests/e2e) never talks to the real server.
+  serverUrl: devLicense ? process.env.LUMA_LICENSE_URL : (!app.isPackaged && process.env.LUMA_FAKE_ROOT ? '' : pkg.lumaManager.licenseUrl),
   publicKeys: devLicense && process.env.LUMA_LICENSE_PUBLIC_KEY
     ? [require('node:fs').readFileSync(process.env.LUMA_LICENSE_PUBLIC_KEY, 'utf8')]
     : LICENSE_PUBLIC_KEYS,

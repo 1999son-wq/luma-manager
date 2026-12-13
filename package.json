@@ -1,7 +1,7 @@
 {
   "name": "luma-manager",
   "productName": "LUMA Manager",
-  "version": "0.1.8",
+  "version": "0.2.0",
   "description": "Install and update LUMA plug-ins for After Effects",
   "private": true,
   "main": "src/main/main.js",
@@ -15,7 +15,7 @@
   "lumaManager": {
     "catalogUrl": "https://raw.githubusercontent.com/1999son-wq/luma-releases/main/catalog.json",
     "minCatalogSerial": 0,
-    "licenseUrl": ""
+    "licenseUrl": "https://luma-license.luma-license-server.workers.dev"
   },
   "devDependencies": {
     "electron": "^45.7.0",
