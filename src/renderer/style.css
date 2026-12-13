@@ -111,3 +111,22 @@ dialog p { color: #c5c8cf; line-height: 1.55; margin: 10px 0 18px; }
   .card { flex-direction: column; }
   .card-actions { align-self: flex-end; }
 }
+
+/* License */
+.gate[hidden] { display: none; }
+.gate { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(15, 16, 19, .92); backdrop-filter: blur(6px); }
+.gate-box { width: min(440px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px; text-align: center; box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+.gate-mark { width: 44px; height: 44px; margin-bottom: 6px; }
+.gate-box h2 { margin: 6px 0 10px; font-size: 19px; }
+.gate-box p { color: #c5c8cf; line-height: 1.6; margin: 0 0 18px; white-space: pre-line; }
+.gate-actions { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.gate-actions button { padding: 10px 14px; }
+.gate-error { color: var(--error); font-size: 13px; margin: -6px 0 14px; white-space: pre-line; }
+.key-box { display: flex; align-items: center; gap: 8px; justify-content: space-between; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 14px; }
+.key-box code { font: 600 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .5px; user-select: all; word-break: break-all; text-align: left; }
+.key-input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-transform: uppercase; margin-bottom: 10px; }
+.device-list { list-style: none; padding: 0; margin: 0 0 16px; text-align: left; display: flex; flex-direction: column; gap: 8px; }
+.device-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.device-list .meta { font-size: 12px; color: var(--muted); }
+.license-row { display: flex; justify-content: space-between; gap: 12px; margin: 8px 0; color: #c5c8cf; }
+#license-dialog { width: min(460px, calc(100% - 40px)); }

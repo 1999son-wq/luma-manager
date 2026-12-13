@@ -336,6 +336,164 @@
     renderBanners();
     renderTargets();
     renderPlugins();
+    if (lic.status) renderLicense();
+  }
+
+  // ---------- license ----------
+  // Shown before anything else while licensing is on and this computer has
+  // no key. Test phase: "Create license key" registers right away.
+
+  const lic = { status: null, view: 'start', created: null, pendingKey: null, error: null, busy: false };
+
+  async function loadLicense(refresh = false) {
+    const response = await api.license.status(refresh);
+    if (response.error) { lic.status = { enabled: false }; return; }
+    lic.status = response.result;
+    if (lic.status.notice && ['REVOKED', 'NOT_ACTIVATED', 'UNKNOWN_KEY'].includes(lic.status.notice.code)) {
+      toast(t().license.removed, 'error');
+    }
+    renderLicense();
+  }
+
+  const planName = (plan) => t().license.plans[plan] || plan;
+  const deviceMeta = (d) => `${d.platform === 'win' ? 'Windows' : d.platform === 'mac' ? 'macOS' : ''} · ${new Date(d.createdAt * 1000).toLocaleDateString(ui.language)}`;
+
+  function keyBox(key) {
+    return el('div', { class: 'key-box' }, el('code', {}, key),
+      el('button', { type: 'button', class: 'ghost', onclick: async () => { await api.copyText(key); toast(t().license.copied, 'success'); } }, t().license.copy));
+  }
+
+  async function licenseAction(run) {
+    lic.busy = true; lic.error = null; renderLicense();
+    const response = await run();
+    lic.busy = false;
+    if (response.error) {
+      if (response.error.code === 'DEVICE_LIMIT') {
+        lic.view = 'limit';
+        lic.limitDevices = response.error.devices || [];
+      } else {
+        lic.error = t().license.errors[response.error.code] || errorText(response.error);
+      }
+      renderLicense();
+      return null;
+    }
+    return response.result;
+  }
+
+  function renderGate() {
+    const gate = $('license-gate');
+    const s = lic.status;
+    const show = Boolean(s && s.enabled && (!s.registered || lic.view === 'created'));
+    gate.hidden = !show;
+    document.querySelector('main').inert = show;
+    if (!show) return;
+    const L = t().license;
+    const gateBody = $('gate-body');
+    gateBody.replaceChildren();
+    const body = { append: (...nodes) => gateBody.append(...nodes.filter(Boolean)) };
+    const error = lic.error ? el('p', { class: 'gate-error' }, lic.error) : null;
+    const config = s.config || {};
+
+    if (lic.view === 'created') {
+      $('gate-title').textContent = L.createdTitle;
+      body.append(el('p', {}, fill(L.createdBody, { n: s.maxDevices || 2 })), keyBox(lic.created),
+        el('div', { class: 'gate-actions' }, el('button', { type: 'button', class: 'primary', onclick: () => { lic.view = 'start'; lic.created = null; renderLicense(); } }, L.start)));
+      return;
+    }
+    if (lic.view === 'limit') {
+      $('gate-title').textContent = L.limitTitle;
+      body.append(el('p', {}, fill(L.limitBody, { n: (lic.limitDevices || []).length })), error,
+        el('ul', { class: 'device-list' }, (lic.limitDevices || []).map((d) => el('li', {},
+          el('span', {}, d.name, el('div', { class: 'meta' }, deviceMeta(d))),
+          el('button', { type: 'button', disabled: lic.busy, onclick: async () => {
+            const result = await licenseAction(() => api.license.free(lic.pendingKey, d.activationId));
+            if (result) { lic.view = 'start'; lic.status = result; renderLicense(); toast(L.registered, 'success'); }
+          } }, L.release)))),
+        el('div', { class: 'gate-actions' }, el('button', { type: 'button', class: 'ghost', onclick: () => { lic.view = 'enter'; renderLicense(); } }, L.back)));
+      return;
+    }
+    if (lic.view === 'purchasing') {
+      $('gate-title').textContent = L.purchasingTitle;
+      body.append(el('p', {}, L.purchasingBody), error,
+        el('div', { class: 'gate-actions' }, el('button', { type: 'button', class: 'ghost', onclick: () => { lic.view = 'start'; lic.error = null; renderLicense(); } }, L.back)));
+      return;
+    }
+
+    $('gate-title').textContent = L.title;
+    if (config.error && !config.testKeys && !config.payments) {
+      body.append(el('p', {}, L.offline), el('div', { class: 'gate-actions' },
+        el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: () => loadLicense(false) }, L.retry)));
+      return;
+    }
+    body.append(el('p', {}, fill(config.testKeys ? L.introTest : L.intro, { n: config.maxDevices || 2 })), error);
+    const actions = el('div', { class: 'gate-actions' });
+    if (lic.view === 'enter') {
+      const input = el('input', { class: 'key-input', placeholder: 'LUMA-XXXXX-XXXXX-XXXXX-XXXXX', autocomplete: 'off', spellcheck: 'false', 'aria-label': L.keyLabel, value: lic.pendingKey || '' });
+      const submit = async () => {
+        lic.pendingKey = input.value.trim();
+        if (!lic.pendingKey) return;
+        const result = await licenseAction(() => api.license.activate(lic.pendingKey));
+        if (result) { lic.status = result; lic.view = 'start'; renderLicense(); toast(L.registered, 'success'); }
+      };
+      input.addEventListener('keydown', (event) => { if (event.key === 'Enter') submit(); });
+      actions.append(input,
+        el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: submit }, lic.busy ? L.working : L.register),
+        el('button', { type: 'button', class: 'ghost', disabled: lic.busy, onclick: () => { lic.view = 'start'; lic.error = null; renderLicense(); } }, L.back));
+      body.append(actions);
+      setTimeout(() => input.focus(), 0);
+      return;
+    }
+    if (config.testKeys) {
+      actions.append(el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: async () => {
+        const result = await licenseAction(() => api.license.generate());
+        if (result) { lic.status = result; lic.created = result.key; lic.view = 'created'; renderLicense(); }
+      } }, lic.busy ? L.working : L.generate));
+    }
+    if (config.payments) {
+      actions.append(el('button', { type: 'button', class: config.testKeys ? '' : 'primary', disabled: lic.busy, onclick: async () => {
+        lic.view = 'purchasing'; lic.error = null; renderLicense();
+        const result = await licenseAction(() => api.license.purchase(ui.language));
+        if (result) { lic.status = result; lic.created = result.key; lic.view = 'created'; renderLicense(); }
+      } }, L.buy));
+    }
+    actions.append(el('button', { type: 'button', class: 'link', disabled: lic.busy, onclick: () => { lic.view = 'enter'; lic.error = null; renderLicense(); } }, L.haveKey));
+    body.append(actions);
+  }
+
+  function renderLicenseDialog() {
+    const s = lic.status;
+    const L = t().license;
+    $('license-title').textContent = L.manageTitle;
+    $('license-close').textContent = L.close;
+    const dialogBody = $('license-body');
+    dialogBody.replaceChildren();
+    const body = { append: (...nodes) => dialogBody.append(...nodes.filter(Boolean)) };
+    if (!s || !s.registered) return;
+    body.append(
+      el('div', { class: 'license-row' }, el('span', {}, L.plan), el('strong', {}, planName(s.plan))),
+      keyBox(s.key),
+      el('div', { class: 'license-row' }, el('span', {}, L.devices), el('strong', {}, `${s.devices.length} / ${s.maxDevices}`)),
+      el('ul', { class: 'device-list' }, s.devices.map((d) => el('li', {},
+        el('span', {}, d.name, d.current ? ` (${L.thisComputer})` : '', el('div', { class: 'meta' }, deviceMeta(d))),
+        el('button', { type: 'button', class: 'danger', disabled: lic.busy, onclick: async (event) => {
+          event.preventDefault();
+          if (d.current && !window.confirm(L.releaseSelfConfirm)) return;
+          const response = await api.license.deactivate(d.activationId);
+          if (response.error) { toast(errorText(response.error), 'error'); return; }
+          lic.status = response.result;
+          if (!lic.status.registered) $('license-dialog').close();
+          renderLicense();
+        } }, L.release)))),
+      s.persisted === false ? el('p', { class: 'note' }, L.notPersisted) : null);
+  }
+
+  function renderLicense() {
+    const s = lic.status;
+    const button = $('open-license');
+    button.hidden = !(s && s.enabled && s.registered);
+    button.textContent = t().license.footer;
+    renderGate();
+    if ($('license-dialog').open) renderLicenseDialog();
   }
 
   // ---------- wiring ----------
@@ -349,6 +507,7 @@
   $('update-all').addEventListener('click', updateAll);
   $('open-backups').addEventListener('click', () => api.revealBackups());
   $('copy-report').addEventListener('click', copyReport);
+  $('open-license').addEventListener('click', () => { renderLicenseDialog(); $('license-dialog').showModal(); });
   $('language').addEventListener('change', async (event) => {
     ui.language = event.target.value;
     await api.saveSettings({ language: ui.language });
@@ -358,4 +517,5 @@
   setInterval(() => { if (!ui.working && document.visibilityState === 'visible') load(false); }, 8000);
 
   load(true);
+  loadLicense(true);
 })();

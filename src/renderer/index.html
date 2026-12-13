@@ -31,10 +31,26 @@
     <section id="plugins" class="plugins" aria-live="polite"></section>
 
     <footer class="footer">
-      <span class="footer-links"><button id="open-backups" class="link" type="button"></button><button id="copy-report" class="link" type="button"></button></span>
+      <span class="footer-links"><button id="open-license" class="link" type="button" hidden></button><button id="open-backups" class="link" type="button"></button><button id="copy-report" class="link" type="button"></button></span>
       <span id="version" class="muted"></span>
     </footer>
   </main>
+
+  <div id="license-gate" class="gate" hidden>
+    <div class="gate-box" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+      <img class="gate-mark" src="assets/logo-mark.svg" alt="" aria-hidden="true">
+      <h2 id="gate-title"></h2>
+      <div id="gate-body"></div>
+    </div>
+  </div>
+
+  <dialog id="license-dialog">
+    <form method="dialog">
+      <h3 id="license-title"></h3>
+      <div id="license-body"></div>
+      <div class="dialog-actions"><button value="close" id="license-close" class="ghost"></button></div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
 

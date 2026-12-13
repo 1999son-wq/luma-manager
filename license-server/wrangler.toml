@@ -1,0 +1,21 @@
+# LUMA license server. Secrets are not here: see README.md (wrangler secret put).
+name = "luma-license"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# Test phase: the app shows only "Create license key". Set to "0" to stop new test keys.
+ALLOW_TEST_KEYS = "1"
+TEST_KEYS_PER_HOUR = "5"
+# Payments are built but off. "lemonsqueezy" turns them on once its secrets are set.
+PAYMENT_PROVIDER = "none"
+LEMONSQUEEZY_STORE_ID = ""
+LEMONSQUEEZY_VARIANT_ID = ""
+CHECKOUT_DONE_URL = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "luma-license"
+# Filled in by: npx wrangler d1 create luma-license
+database_id = "REPLACE_WITH_DATABASE_ID"

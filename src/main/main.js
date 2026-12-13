@@ -12,13 +12,14 @@ if (requestFlag !== -1) {
 }
 
 const os = require('node:os');
-const { app, BrowserWindow, ipcMain, net, shell, Menu, clipboard, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, net, shell, Menu, clipboard, dialog, safeStorage } = require('electron');
 const { createHost } = require('../core/host');
 const { createManager } = require('../core/manager');
 const { runElevated } = require('../core/elevate');
 const selfUpdate = require('../core/selfupdate');
 const diagnostics = require('../core/diagnostics');
-const { TRUSTED_PUBLIC_KEYS } = require('../core/trust');
+const { TRUSTED_PUBLIC_KEYS, LICENSE_PUBLIC_KEYS } = require('../core/trust');
+const { createLicenseClient } = require('../core/license');
 const pkg = require('../../package.json');
 
 const CATALOG_URL = (!app.isPackaged && process.env.LUMA_CATALOG_URL) || pkg.lumaManager.catalogUrl;
@@ -57,12 +58,32 @@ const manager = createManager({
   }),
 });
 
+// Licensing (off until the server URL and its public key are set).
+// Development: LUMA_LICENSE_URL and LUMA_LICENSE_PUBLIC_KEY (a PEM file).
+const devLicense = !app.isPackaged && process.env.LUMA_LICENSE_URL;
+const license = createLicenseClient({
+  host,
+  serverUrl: devLicense ? process.env.LUMA_LICENSE_URL : pkg.lumaManager.licenseUrl,
+  publicKeys: devLicense && process.env.LUMA_LICENSE_PUBLIC_KEY
+    ? [require('node:fs').readFileSync(process.env.LUMA_LICENSE_PUBLIC_KEY, 'utf8')]
+    : LICENSE_PUBLIC_KEYS,
+  fetchImpl: (url, options) => net.fetch(url, options),
+  appVersion: app.getVersion(),
+  // The key on disk is encrypted with the user's OS keychain (macOS) or
+  // DPAPI (Windows). Without one it is kept in memory only.
+  storage: {
+    available: () => safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'),
+    encrypt: (text) => safeStorage.encryptString(text),
+    decrypt: (buffer) => safeStorage.decryptString(buffer),
+  },
+});
+
 function sendProgress(id, progress) {
   if (window && !window.isDestroyed()) window.webContents.send('luma:progress', { id, ...progress });
 }
 
 // Answers the app expects as part of a normal flow, not failures.
-const NOT_FAILURES = new Set(['CEP_CONSENT_REQUIRED', 'NO_UPDATE']);
+const NOT_FAILURES = new Set(['CEP_CONSENT_REQUIRED', 'NO_UPDATE', 'DEVICE_LIMIT']);
 
 function serializeError(error, action) {
   if (NOT_FAILURES.has(error.code)) {
@@ -71,7 +92,7 @@ function serializeError(error, action) {
     lastError = { code: error.code || 'ERROR', message: error.message };
     log.write('error', { action, ...diagnostics.errorDetails(error) });
   }
-  return { error: { code: error.code || 'ERROR', message: error.message, cepVersions: error.cepVersions, rollbackProblems: error.rollbackProblems } };
+  return { error: { code: error.code || 'ERROR', message: error.message, cepVersions: error.cepVersions, rollbackProblems: error.rollbackProblems, devices: error.devices, maxDevices: error.maxDevices } };
 }
 
 // Only one install/uninstall at a time.
@@ -217,6 +238,32 @@ ipcMain.handle('luma:remove-ae-folder', async (_event, { pluginDir } = {}) => {
   } catch (error) {
     return serializeError(error, 'remove ae folder');
   }
+});
+
+const licenseCall = (action, run) => async (_event, args = {}) => {
+  try {
+    const result = await run(args || {});
+    log.write('license', { action, ok: 'yes' });
+    return { result };
+  } catch (error) {
+    return serializeError(error, `license ${action}`);
+  }
+};
+ipcMain.handle('luma:license', licenseCall('status', ({ refresh }) => license.status({ refresh: refresh === true })));
+ipcMain.handle('luma:license-generate', licenseCall('generate', () => license.generateTestKey()));
+ipcMain.handle('luma:license-activate', licenseCall('activate', ({ key }) => license.activate(String(key || '').slice(0, 64))));
+ipcMain.handle('luma:license-deactivate', licenseCall('deactivate', ({ activationId }) => license.deactivate(activationId ? String(activationId).slice(0, 64) : undefined)));
+ipcMain.handle('luma:license-free', licenseCall('free', ({ key, activationId }) => license.freeAndActivate(String(key || '').slice(0, 64), String(activationId || '').slice(0, 64))));
+ipcMain.handle('luma:license-purchase', licenseCall('purchase', async ({ locale }) => {
+  const { url } = await license.startCheckout(typeof locale === 'string' ? locale.slice(0, 5) : undefined);
+  if (!/^https:\/\//.test(url)) throw Object.assign(new Error('Bad checkout URL'), { code: 'CHECKOUT_FAILED' });
+  await shell.openExternal(url);
+  return license.claimPurchase();
+}));
+
+ipcMain.handle('luma:copy', async (_event, { text } = {}) => {
+  clipboard.writeText(String(text || '').slice(0, 200));
+  return { result: true };
 });
 
 ipcMain.handle('luma:open', async (_event, { url }) => {
