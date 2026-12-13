@@ -11,6 +11,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { exists } = require('./ops');
 
 function run(file, args, options = {}) {
   return new Promise((resolve) => {
@@ -32,6 +33,7 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
       appData: at(home, 'Library/Application Support/LUMA Manager'),
       systemData: sys('/Library/Application Support/LUMA Manager'),
       cepExtensions: at(home, 'Library/Application Support/Adobe/CEP/extensions'),
+      cepSystemExtensions: [sys('/Library/Application Support/Adobe/CEP/extensions')],
       aePreferences: at(home, 'Library/Preferences/Adobe/After Effects'),
       userFilesBase: at(home, 'Library/Application Support'),
       applications: sys('/Applications'),
@@ -44,6 +46,10 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
       appData: at(appData, 'LUMA Manager'),
       systemData: at(env.ProgramData || 'C:\\ProgramData', 'LUMA Manager'),
       cepExtensions: at(appData, 'Adobe', 'CEP', 'extensions'),
+      cepSystemExtensions: [
+        at(env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Common Files', 'Adobe', 'CEP', 'extensions'),
+        at(env.ProgramFiles || 'C:\\Program Files', 'Common Files', 'Adobe', 'CEP', 'extensions'),
+      ],
       aePreferences: at(appData, 'Adobe', 'After Effects'),
       userFilesBase: at(appData),
       applications: at(env.ProgramFiles || 'C:\\Program Files', 'Adobe'),
@@ -236,6 +242,21 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
     if (result.code !== 0 && value !== null) throw new Error(`Could not change CEP setting CSXS.${version}`);
   }
 
+  // CEP extensions in the user and system folders that have no ZXP signature
+  // (META-INF/signatures.xml): each still needs PlayerDebugMode to load.
+  async function findUnsignedCepExtensions() {
+    const found = [];
+    for (const dir of [paths.cepExtensions, ...(paths.cepSystemExtensions || [])]) {
+      for (const entry of await listDir(dir)) {
+        if (!entry.isDirectory()) continue;
+        const ext = P.join(dir, entry.name);
+        if (!(await exists(P.join(ext, 'CSXS', 'manifest.xml')))) continue;
+        if (!(await exists(P.join(ext, 'META-INF', 'signatures.xml')))) found.push(ext);
+      }
+    }
+    return found;
+  }
+
   // Whether the current user can write into `dir` without administrator rights.
   async function canWrite(dir) {
     try { await fsp.access(dir, fs.constants.W_OK); } catch { return false; }
@@ -252,7 +273,7 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
   return {
     platform, key, path: P, paths, root, exec,
     findAfterEffects, inspectAfterEffectsFolder, findScriptPanelDirs, isAfterEffectsRunning, isAppRunning, createShortcut,
-    copyTree, extractZip, getCepDebugMode, setCepDebugMode, canWrite,
+    copyTree, extractZip, getCepDebugMode, setCepDebugMode, findUnsignedCepExtensions, canWrite,
   };
 }
 

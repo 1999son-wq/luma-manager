@@ -50,7 +50,7 @@ Windows의 After Effects는 `C:\Program Files\Adobe` 밖(다른 드라이브, �
 
 매니저 데이터(상태, 다운로드)는 `~/Library/Application Support/LUMA Manager/`(Windows는 `%APPDATA%\LUMA Manager\`)에 둡니다. 설치 중 임시 보관본은 `Backups/`(관리자 권한 파일은 `/Library/Application Support/LUMA Manager/Backups/`, Windows는 `%ProgramData%\LUMA Manager\Backups\`)에 잠깐 두었다가 작업이 끝나면 지웁니다.
 
-CEP 패널이 미서명이면 설치 전에 사용자 동의를 받고 `PlayerDebugMode`를 켭니다. 미서명 패널이 있는 LUMA 플러그인을 모두 삭제하면(또는 모두 서명된 패널로 업데이트하면) 원래 값으로 되돌립니다. Gatekeeper나 격리(quarantine) 속성은 건드리지 않습니다.
+CEP 패널이 미서명이면 설치 전에 사용자 동의를 받고 `PlayerDebugMode`를 켭니다. 미서명 패널이 있는 LUMA 플러그인이 하나도 남지 않으면(모두 서명된 패널로 업데이트하거나 삭제하면), 그 마지막 업데이트·삭제 때 `PlayerDebugMode`를 끕니다. 매니저가 켰던 값은 원래 값으로 되돌리고, 매니저 전부터 켜져 있던 값(예전 LUMA 설치 스크립트가 켬)은 `0`으로 바꿉니다. 단, 사용자·시스템 CEP 폴더에 서명(`META-INF/signatures.xml`) 없는 다른 확장이 있으면 그 패널이 쓰고 있으니 그대로 둡니다. 한 번 끈 뒤에는 서명된 플러그인의 업데이트·삭제로 다시 건드리지 않습니다. Gatekeeper나 격리(quarantine) 속성은 건드리지 않습니다.
 
 ### 서명된 CEP 확장 (`signed: true`)
 
