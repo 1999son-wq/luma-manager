@@ -444,6 +444,11 @@ test('packages: free, license and paid levels; a token from another server is re
   assert.equal((await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'none' })).body.requires, 'free');
   assert.equal((await download(srv, paid.objectKey)).status, 200);
   await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'pro' });
+  // A new version registered without a level stays pro.
+  srv.objects.set('luma-pro/pro-2.zip', Buffer.from('v2'));
+  const next = await srv.admin('POST', '/v1/admin/packages', { objectKey: 'luma-pro/pro-2.zip', pluginId: 'luma-pro', version: '2', platform: 'mac', sha256: 'b'.repeat(64), size: 2 });
+  assert.equal(next.body.requires, 'pro');
+  assert.equal((await download(srv, 'luma-pro/pro-2.zip', { token })).json().error.code, 'PLAN_REQUIRED');
 
   const other = await server();
   const foreign = (await other.call('POST', '/v1/activate', { key: (await other.call('POST', '/v1/licenses/test', {})).body.key, ...device(1) })).body.token;

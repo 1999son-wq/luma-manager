@@ -11,7 +11,7 @@
 //   node tools/admin.mjs release <KEY> <ACTIVATION>  free one computer slot
 //   node tools/admin.mjs requires <PLUGIN> <free|license|pro>
 //                                                    who may download a plug-in
-//   node tools/admin.mjs put <PLUGIN> <mac|win> <VERSION> <ZIP> [--requires license]
+//   node tools/admin.mjs put <PLUGIN> <mac|win> <VERSION> <ZIP> [--requires free|license|pro]
 //                                                    upload a package to R2 and register it
 //
 // Options: --server URL (default: lumaManager.licenseUrl in ../package.json).
@@ -65,7 +65,7 @@ function wrangler(list) {
 }
 
 // Upload one plug-in ZIP to R2 and register it. Returns the catalog fields.
-export async function putPackage({ server = defaultServer(), pluginId, platform, version, zip, requires = 'license' }) {
+export async function putPackage({ server = defaultServer(), pluginId, platform, version, zip, requires }) {
   const file = path.basename(zip);
   const objectKey = `${pluginId}/${file}`;
   const bytes = fs.readFileSync(zip);
@@ -110,7 +110,7 @@ async function main(argv) {
     case 'requires': return show(await call(server, 'POST', '/v1/admin/requires', { pluginId: a, requires: b }));
     case 'put': {
       if (!a || !['mac', 'win'].includes(b) || !c || !d) throw new Error('사용법: put <PLUGIN> <mac|win> <VERSION> <ZIP>');
-      return show(await putPackage({ server, pluginId: a, platform: b, version: c, zip: d, requires: opts.requires || 'license' }));
+      return show(await putPackage({ server, pluginId: a, platform: b, version: c, zip: d, requires: opts.requires }));
     }
     default:
       console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 17).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));

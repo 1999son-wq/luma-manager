@@ -90,7 +90,13 @@ export async function adminPutPackage(db, env, body) {
   if (!['mac', 'win'].includes(body.platform)) throw new LicenseError('BAD_REQUEST', 'Invalid platform');
   if (!/^[0-9a-f]{64}$/.test(String(body.sha256 || ''))) throw new LicenseError('BAD_REQUEST', 'Invalid sha256');
   if (!Number.isInteger(body.size) || body.size <= 0) throw new LicenseError('BAD_REQUEST', 'Invalid size');
-  const requires = requiresLevel(body.requires || 'license');
+  // Without a level, a new version keeps the plug-in's current one
+  // (set with /v1/admin/requires); a new plug-in starts at 'license'.
+  let requires = requiresLevel(body.requires);
+  if (!requires) {
+    const current = await db.prepare('SELECT requires FROM packages WHERE plugin_id = ? ORDER BY created_at DESC LIMIT 1').bind(body.pluginId).first();
+    requires = requiresLevel(current ? current.requires : 'license');
+  }
   if (!REQUIRES.includes(requires)) throw new LicenseError('BAD_REQUEST', 'Invalid requires');
   const version = String(body.version || '').slice(0, 40);
   if (!version) throw new LicenseError('BAD_REQUEST', 'Invalid version');

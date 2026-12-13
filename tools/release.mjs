@@ -3,7 +3,7 @@
 //
 //   node tools/release.mjs plugin --id ID --version X.Y.Z [--mac ZIP] [--win ZIP]
 //       [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT] [--title TEXT]
-//       [--requires free|license|pro]
+//       [--requires free|license|pro]   (default: the plug-in's current level)
 //       Publish a new version of a plug-in or app that is already in the
 //       catalog (a brand-new one needs its entry first: catalog.mjs add --template).
 //       The ZIPs go to Cloudflare R2 and are served by the license server
@@ -234,8 +234,9 @@ async function releasePlugin(opts) {
   const name = typeof entry.name === 'string' ? entry.name : id;
 
   const server = pkg.lumaManager.licenseUrl || die('package.json 에 lumaManager.licenseUrl 이 없습니다.');
-  const requires = opts.requires === 'none' ? 'free' : (opts.requires || 'license');
-  if (!['free', 'license', 'pro'].includes(requires)) die('--requires 는 free, license, pro 중 하나입니다.');
+  // Without --requires the plug-in keeps the level it has on the server.
+  const requires = opts.requires === 'none' ? 'free' : opts.requires;
+  if (requires !== undefined && !['free', 'license', 'pro'].includes(requires)) die('--requires 는 free, license, pro 중 하나입니다.');
   step(`${name} ${version} 패키지 확인과 카탈로그 기록`);
   const files = [];
   const before = catalog.serial || 0;
