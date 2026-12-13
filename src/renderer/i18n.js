@@ -35,7 +35,7 @@ window.LUMA_STRINGS = {
     moveToApplications: '응용 프로그램 폴더로 옮긴 뒤 실행하면 앱 안에서 업데이트할 수 있습니다.',
     license: {
       title: 'LUMA 라이선스 등록', footer: '라이선스',
-      introTest: '지금은 테스트 기간이라 라이선스 키를 무료로 만들 수 있어요.\n키 하나로 컴퓨터 {n}대까지 등록됩니다.',
+      introTest: '테스트 기간에는 키를 무료로 발급받을 수 있어요.\n키 하나로 컴퓨터 {n}대까지 등록됩니다.',
       intro: 'LUMA 플러그인을 쓰려면 라이선스를 등록하세요.\n키 하나로 컴퓨터 {n}대까지 등록됩니다.',
       generate: '라이선스 키 생성', buy: '구매하기', haveKey: '이미 키가 있어요', register: '등록', back: '돌아가기', working: '처리 중…',
       keyLabel: '라이선스 키', retry: '다시 시도', offline: '라이선스 서버에 연결하지 못했습니다.\n인터넷 연결을 확인한 뒤 다시 시도하세요.',
@@ -108,7 +108,7 @@ window.LUMA_STRINGS = {
     moveToApplications: 'Move LUMA Manager to the Applications folder to update it from inside the app.',
     license: {
       title: 'Register your LUMA license', footer: 'License',
-      introTest: 'During the test period you can create a license key for free.\nOne key works on up to {n} computers.',
+      introTest: 'License keys are free during the test period.\nOne key works on up to {n} computers.',
       intro: 'Register a license to use LUMA plug-ins.\nOne key works on up to {n} computers.',
       generate: 'Create license key', buy: 'Buy', haveKey: 'I already have a key', register: 'Register', back: 'Back', working: 'Working…',
       keyLabel: 'License key', retry: 'Try again', offline: 'Could not reach the license server.\nCheck your internet connection and try again.',
@@ -181,7 +181,7 @@ window.LUMA_STRINGS = {
     moveToApplications: 'アプリケーションフォルダーに移動して起動すると、アプリ内でアップデートできます。',
     license: {
       title: 'LUMA ライセンス登録', footer: 'ライセンス',
-      introTest: 'テスト期間中はライセンスキーを無料で作成できます。\n1つのキーでコンピュータ{n}台まで登録できます。',
+      introTest: 'テスト期間中はキーを無料で発行できます。\n1つのキーでコンピュータ{n}台まで登録できます。',
       intro: 'LUMA プラグインを使うにはライセンスを登録してください。\n1つのキーでコンピュータ{n}台まで登録できます。',
       generate: 'ライセンスキーを作成', buy: '購入する', haveKey: 'キーを持っています', register: '登録', back: '戻る', working: '処理中…',
       keyLabel: 'ライセンスキー', retry: '再試行', offline: 'ライセンスサーバーに接続できませんでした。\nインターネット接続を確認して再試行してください。',
