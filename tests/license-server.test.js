@@ -430,7 +430,7 @@ test('packages: only registered computers download, and every download is counte
 
 test('packages: free, license and paid levels; a token from another server is refused', async () => {
   const srv = await server();
-  const free = await withPackage(srv, { pluginId: 'luma-free', file: 'free.zip', requires: 'none' });
+  const free = await withPackage(srv, { pluginId: 'luma-free', file: 'free.zip', requires: 'free' });
   const paid = await withPackage(srv, { pluginId: 'luma-pro', file: 'pro.zip', requires: 'license' });
   assert.equal((await download(srv, free.objectKey)).status, 200);
   const { key } = (await srv.call('POST', '/v1/licenses/test', {})).body;
@@ -440,6 +440,19 @@ test('packages: free, license and paid levels; a token from another server is re
   // Make luma-pro paid: a test key no longer gets it.
   assert.deepEqual((await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'pro' })).body, { pluginId: 'luma-pro', requires: 'pro', packages: 1 });
   assert.equal((await download(srv, paid.objectKey, { token })).json().error.code, 'PLAN_REQUIRED');
+  // The old name for free still works and is stored as free.
+  assert.equal((await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'none' })).body.requires, 'free');
+  assert.equal((await download(srv, paid.objectKey)).status, 200);
+  await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'pro' });
+  // A new version registered without a level stays pro.
+  srv.objects.set('luma-pro/pro-2.zip', Buffer.from('v2'));
+  const next = await srv.admin('POST', '/v1/admin/packages', { objectKey: 'luma-pro/pro-2.zip', pluginId: 'luma-pro', version: '2', platform: 'mac', sha256: 'b'.repeat(64), size: 2 });
+  assert.equal(next.body.requires, 'pro');
+  assert.equal((await download(srv, 'luma-pro/pro-2.zip', { token })).json().error.code, 'PLAN_REQUIRED');
+  // Free period: with TEST_KEYS_GET_PRO=1 a test key gets pro plug-ins.
+  srv.env.TEST_KEYS_GET_PRO = '1';
+  assert.equal((await download(srv, 'luma-pro/pro-2.zip', { token })).status, 200);
+  delete srv.env.TEST_KEYS_GET_PRO;
 
   const other = await server();
   const foreign = (await other.call('POST', '/v1/activate', { key: (await other.call('POST', '/v1/licenses/test', {})).body.key, ...device(1) })).body.token;
@@ -504,6 +517,17 @@ test('privacy policy, terms and config for the app', async () => {
   const config = (await srv.call('GET', '/v1/config')).body;
   assert.equal(config.supportEmail, 'help@luma.test');
   assert.equal(config.privacyUrl, 'https://license.test/privacy');
+
+  // The same text as plain data for the app, and the agreed version recorded.
+  const legal = (await srv.call('GET', '/v1/legal')).body;
+  assert.equal(legal.version, config.legalVersion);
+  assert.equal(legal.terms.title, 'LUMA 이용약관');
+  assert.ok(JSON.stringify(legal.privacy.blocks).includes('help@luma.test'));
+  const { key } = (await srv.call('POST', '/v1/licenses/test', { agreed: legal.version })).body;
+  await srv.call('POST', '/v1/activate', { key, ...device(1), agreed: legal.version });
+  await srv.call('POST', '/v1/activate', { key, ...device(1), agreed: legal.version }); // same computer again: no new record
+  const consents = srv.db.raw.prepare('SELECT * FROM consents').all();
+  assert.deepEqual(consents.map((c) => [c.legal_version, c.activation_id ? 'device' : 'key']), [[legal.version, 'key'], [legal.version, 'device']]);
 });
 
 test('app: plug-in downloads carry the license token; the report summary has no key', async () => {

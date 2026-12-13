@@ -102,14 +102,16 @@ export async function activate(db, env, body) {
   } else {
     // The count is checked inside the INSERT, so two computers registering
     // at the same moment cannot both take the last slot.
+    const activationId = randomId('act');
     const result = await db.prepare(`INSERT INTO activations (id, license_id, device_mac, device_enc, created_at, last_seen_at)
       SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM activations WHERE license_id = ? AND deactivated_at IS NULL) < ?`)
-      .bind(randomId('act'), license.id, deviceMac, info, t, t, license.id, license.max_devices).run();
+      .bind(activationId, license.id, deviceMac, info, t, t, license.id, license.max_devices).run();
     if (!result.meta || result.meta.changes !== 1) {
       throw new LicenseError('DEVICE_LIMIT', `This key is already registered on ${license.max_devices} devices`, 409, {
         maxDevices: license.max_devices, devices: publicDevices(await activeDevices(db, env, license.id), deviceMac),
       });
     }
+    await recordConsent(db, env, license.id, activationId, body.agreed);
   }
   return { ...(await summary(db, env, license, deviceMac)), token: await tokenFor(env, license, deviceMac) };
 }
@@ -140,11 +142,20 @@ export async function deactivate(db, env, body) {
 }
 
 // Test keys: allowed only while ALLOW_TEST_KEYS is "1", a few per IP per hour.
-export async function createTestLicense(db, env, { ip }) {
+export async function createTestLicense(db, env, { ip, agreed }) {
   if (env.ALLOW_TEST_KEYS !== '1') throw new LicenseError('TEST_KEYS_DISABLED', 'Test keys are not available', 403);
   await rateLimit(db, env, 'test-key', ip || 'unknown', Number(env.TEST_KEYS_PER_HOUR || 5));
-  const { key } = await createLicense(db, env, { plan: 'test', source: 'test' });
+  const { id, key } = await createLicense(db, env, { plan: 'test', source: 'test' });
+  await recordConsent(db, env, id, null, agreed);
   return { key };
+}
+
+// Which version of the terms and privacy policy the user agreed to in the
+// app (LUMA Manager 0.2.1+; older apps send nothing).
+export async function recordConsent(db, env, licenseId, activationId, agreed) {
+  if (typeof agreed !== 'string' || !/^[0-9A-Za-z.-]{1,20}$/.test(agreed)) return;
+  await db.prepare('INSERT INTO consents (license_id, activation_id, legal_version, created_at) VALUES (?, ?, ?, ?)')
+    .bind(licenseId, activationId, agreed, now(env)).run();
 }
 
 export async function rateLimit(db, env, bucket, subject, limit, windowSeconds = 3600) {
