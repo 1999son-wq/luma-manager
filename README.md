@@ -116,7 +116,7 @@ $NODE tools/release.mjs plugin --id luma-cel-smear --version 0.3.7 \
 $NODE tools/release.mjs manager --version 0.1.6 --notes-ko "변경 내용" --notes-en "What changed"
 ```
 
-구성 요소가 바뀌는 릴리스(예: LUMA Toolkit을 ScriptUI 패널에서 서명된 CEP 패널로)에는 `--components`로 새 목록(JSON 배열)을, `--min-manager`로 그 패키지를 설치할 수 있는 가장 오래된 매니저 버전을 줍니다. 업데이트할 때 매니저는 새 목록에 없는 이전 파일(예: ScriptUI 패널)을 지웁니다.
+구성 요소가 바뀌는 릴리스(예: LUMA Toolkit을 ScriptUI 패널에서 서명된 CEP 패널로)에는 `--components`로 새 목록(JSON 배열)을, `--min-manager`로 그 패키지를 설치할 수 있는 가장 오래된 매니저 버전을 줍니다. 업데이트할 때 매니저는 새 목록에 없는 이전 파일(예: ScriptUI 패널)을 지웁니다. Mac과 Windows의 구성 요소 이름이 다르면(예: `LUMA Color.plugin`과 `LUMAColor.aex`) 파일에 `{"mac": [...], "win": [...]}`처럼 플랫폼별 목록을 줍니다. LUMA Color(`packaging/components.json`)와 LUMA Particles(`packaging/components.json`)가 이 형식을 씁니다.
 
 ```bash
 $NODE tools/release.mjs plugin --id mykit --version 0.4.0 \
