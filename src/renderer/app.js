@@ -358,9 +358,29 @@
   const planName = (plan) => t().license.plans[plan] || plan;
   const deviceMeta = (d) => `${d.platform === 'win' ? 'Windows' : d.platform === 'mac' ? 'macOS' : ''} · ${new Date(d.createdAt * 1000).toLocaleDateString(ui.language)}`;
 
-  function keyBox(key) {
-    return el('div', { class: 'key-box' }, el('code', {}, key),
-      el('button', { type: 'button', class: 'ghost', onclick: async () => { await api.copyText(key); toast(t().license.copied, 'success'); } }, t().license.copy));
+  // In the settings dialog the key is hidden until the eye button is pressed.
+  const maskKey = (key) => `${key.slice(0, 5)}${key.slice(5, -4).replace(/[0-9A-Z]/g, '•')}${key.slice(-4)}`;
+  function eyeIcon(open) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '16'); svg.setAttribute('height', '16'); svg.setAttribute('aria-hidden', 'true');
+    const add = (tag, attrs) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); svg.append(n); };
+    const line = { fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+    add('path', { d: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z', ...line });
+    add('circle', { cx: '12', cy: '12', r: '3', ...line });
+    if (!open) add('path', { d: 'M4 4l16 16', ...line });
+    return svg;
+  }
+
+  function keyBox(key, { hideable = false } = {}) {
+    const shown = !hideable || lic.revealKey;
+    const eye = hideable ? el('button', {
+      type: 'button', class: 'ghost icon-button', title: shown ? t().license.hideKey : t().license.showKey, 'aria-label': shown ? t().license.hideKey : t().license.showKey, 'aria-pressed': shown ? 'true' : 'false',
+      onclick: (event) => { event.preventDefault(); lic.revealKey = !lic.revealKey; renderLicenseDialog(); },
+    }, eyeIcon(!shown)) : null;
+    return el('div', { class: 'key-box' }, el('code', { class: shown ? '' : 'masked' }, shown ? key : maskKey(key)),
+      el('span', { class: 'key-actions' }, eye,
+        el('button', { type: 'button', class: 'ghost', onclick: async (event) => { event.preventDefault(); await api.copyText(key); toast(t().license.copied, 'success'); } }, t().license.copy)));
   }
 
   async function licenseAction(run) {
@@ -471,7 +491,7 @@
     if (!s || !s.registered) return;
     body.append(
       el('div', { class: 'license-row' }, el('span', {}, L.plan), el('strong', {}, planName(s.plan))),
-      keyBox(s.key),
+      keyBox(s.key, { hideable: true }),
       el('div', { class: 'license-row' }, el('span', {}, L.devices), el('strong', {}, `${s.devices.length} / ${s.maxDevices}`)),
       el('ul', { class: 'device-list' }, s.devices.map((d) => el('li', {},
         el('span', {}, d.name, d.current ? ` (${L.thisComputer})` : '', el('div', { class: 'meta' }, deviceMeta(d))),
@@ -507,7 +527,8 @@
   $('update-all').addEventListener('click', updateAll);
   $('open-backups').addEventListener('click', () => api.revealBackups());
   $('copy-report').addEventListener('click', copyReport);
-  $('open-license').addEventListener('click', () => { renderLicenseDialog(); $('license-dialog').showModal(); });
+  $('open-license').addEventListener('click', () => { lic.revealKey = false; renderLicenseDialog(); $('license-dialog').showModal(); });
+  $('license-dialog').addEventListener('close', () => { lic.revealKey = false; });
   $('language').addEventListener('change', async (event) => {
     ui.language = event.target.value;
     await api.saveSettings({ language: ui.language });
