@@ -106,7 +106,7 @@
     delete ui.progress[plugin.id];
     // Refresh first so the card already shows the new state when the toast appears.
     await load();
-    if (response && response.error) toast(errorText(response.error), 'error');
+    if (response && response.error) { if (!(await licenseNeeded(response.error))) toast(errorText(response.error), 'error'); }
     else if (response) toast(fill(plugin.isApp && !plugin.touchesAe ? t().doneInstallApp : t().doneInstall, { name: local(plugin.name), v: plugin.latestVersion }), 'success');
     return Boolean(response && !response.error);
   }
@@ -343,7 +343,19 @@
   // Shown before anything else while licensing is on and this computer has
   // no key. Test phase: "Create license key" registers right away.
 
-  const lic = { status: null, view: 'start', created: null, pendingKey: null, error: null, busy: false };
+  // skipped: "나중에 등록" was pressed; the gate stays away until a download
+  // needs a license or the footer button is pressed.
+  const lic = { status: null, view: 'start', created: null, pendingKey: null, error: null, busy: false, skipped: false, help: false };
+
+  // A download the license server refused: bring the gate back.
+  const LICENSE_DOWNLOAD_CODES = ['LICENSE_REQUIRED', 'LICENSE_EXPIRED', 'NOT_ACTIVATED', 'REVOKED'];
+  async function licenseNeeded(error) {
+    if (!error || !LICENSE_DOWNLOAD_CODES.includes(error.code)) return false;
+    lic.skipped = false; lic.view = 'start';
+    lic.error = t().errors[error.code] || error.message;
+    await loadLicense(true);
+    return true;
+  }
 
   async function loadLicense(refresh = false) {
     const response = await api.license.status(refresh);
@@ -403,7 +415,7 @@
   function renderGate() {
     const gate = $('license-gate');
     const s = lic.status;
-    const show = Boolean(s && s.enabled && (!s.registered || lic.view === 'created'));
+    const show = Boolean(s && s.enabled && ((!s.registered && !lic.skipped) || lic.view === 'created'));
     gate.hidden = !show;
     document.querySelector('main').inert = show;
     if (!show) return;
@@ -413,6 +425,15 @@
     const body = { append: (...nodes) => gateBody.append(...nodes.filter(Boolean)) };
     const error = lic.error ? el('p', { class: 'gate-error' }, lic.error) : null;
     const config = s.config || {};
+    // Shown under every start screen: skip for now, lost key, legal pages.
+    const later = el('button', { type: 'button', class: 'link', disabled: lic.busy, onclick: () => { lic.skipped = true; lic.error = null; lic.help = false; renderLicense(); } }, L.later);
+    const legal = el('p', { class: 'gate-legal' },
+      config.privacyUrl ? el('button', { type: 'button', class: 'link', onclick: () => api.open(config.privacyUrl) }, L.privacy) : null,
+      config.privacyUrl && config.termsUrl ? ' · ' : null,
+      config.termsUrl ? el('button', { type: 'button', class: 'link', onclick: () => api.open(config.termsUrl) }, L.terms) : null);
+    const lostKey = lic.help
+      ? el('p', { class: 'gate-help' }, config.supportEmail ? fill(L.lostKeyBody, { email: config.supportEmail }) : L.lostKeyNoEmail)
+      : el('button', { type: 'button', class: 'link', onclick: () => { lic.help = true; renderLicense(); } }, L.lostKey);
 
     if (lic.view === 'created') {
       $('gate-title').textContent = L.createdTitle;
@@ -442,7 +463,7 @@
     $('gate-title').textContent = L.title;
     if (config.error && !config.testKeys && !config.payments) {
       body.append(el('p', {}, L.offline), el('div', { class: 'gate-actions' },
-        el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: () => loadLicense(false) }, L.retry)));
+        el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: () => loadLicense(false) }, L.retry), later));
       return;
     }
     body.append(el('p', {}, fill(config.testKeys ? L.introTest : L.intro, { n: config.maxDevices || 2 })), error);
@@ -458,7 +479,8 @@
       input.addEventListener('keydown', (event) => { if (event.key === 'Enter') submit(); });
       actions.append(input,
         el('button', { type: 'button', class: 'primary', disabled: lic.busy, onclick: submit }, lic.busy ? L.working : L.register),
-        el('button', { type: 'button', class: 'ghost', disabled: lic.busy, onclick: () => { lic.view = 'start'; lic.error = null; renderLicense(); } }, L.back));
+        el('button', { type: 'button', class: 'ghost', disabled: lic.busy, onclick: () => { lic.view = 'start'; lic.error = null; renderLicense(); } }, L.back),
+        lostKey);
       body.append(actions);
       setTimeout(() => input.focus(), 0);
       return;
@@ -476,8 +498,8 @@
         if (result) { lic.status = result; lic.created = result.key; lic.view = 'created'; renderLicense(); }
       } }, L.buy));
     }
-    actions.append(el('button', { type: 'button', class: 'link', disabled: lic.busy, onclick: () => { lic.view = 'enter'; lic.error = null; renderLicense(); } }, L.haveKey));
-    body.append(actions);
+    actions.append(el('button', { type: 'button', class: 'link', disabled: lic.busy, onclick: () => { lic.view = 'enter'; lic.error = null; renderLicense(); } }, L.haveKey), later);
+    body.append(actions, legal);
   }
 
   function renderLicenseDialog() {
@@ -510,8 +532,8 @@
   function renderLicense() {
     const s = lic.status;
     const button = $('open-license');
-    button.hidden = !(s && s.enabled && s.registered);
-    button.textContent = t().license.footer;
+    button.hidden = !(s && s.enabled);
+    button.textContent = s && s.registered ? t().license.footer : t().license.registerLater;
     renderGate();
     if ($('license-dialog').open) renderLicenseDialog();
   }
@@ -527,7 +549,10 @@
   $('update-all').addEventListener('click', updateAll);
   $('open-backups').addEventListener('click', () => api.revealBackups());
   $('copy-report').addEventListener('click', copyReport);
-  $('open-license').addEventListener('click', () => { lic.revealKey = false; renderLicenseDialog(); $('license-dialog').showModal(); });
+  $('open-license').addEventListener('click', () => {
+    if (lic.status && !lic.status.registered) { lic.skipped = false; lic.view = 'start'; loadLicense(false); return; }
+    lic.revealKey = false; renderLicenseDialog(); $('license-dialog').showModal();
+  });
   $('license-dialog').addEventListener('close', () => { lic.revealKey = false; });
   $('language').addEventListener('change', async (event) => {
     ui.language = event.target.value;

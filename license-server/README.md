@@ -101,3 +101,31 @@ LUMA_LICENSE_URL=http://127.0.0.1:8787 LUMA_LICENSE_PUBLIC_KEY=license-server/.l
 | `POST /v1/claim` | 결제가 끝난 키를 한 번만 받기 |
 | `POST /v1/webhooks/lemonsqueezy` | 결제 알림 (서명 확인) |
 | `GET /v1/admin/stats` | 통계 (관리자 토큰 필요) |
+
+## 플러그인 다운로드를 R2 로 옮기기 (0.2.0)
+
+플러그인 ZIP 은 Cloudflare R2 (`luma-packages`) 에 두고, 라이선스 서버가
+등록된 컴퓨터에만 내려 줍니다 (`/v1/packages/<plugin>/<file>`). 다운로드는
+플러그인·설치/업데이트·플랜별로 집계됩니다. 매니저 설치 파일은 GitHub 그대로입니다.
+
+처음 한 번, `license-server/` 에서:
+
+```bash
+npx wrangler r2 bucket create luma-packages
+npx wrangler d1 execute luma-license --remote --file=migrations/0002_packages.sql
+npx wrangler deploy
+```
+
+R2 를 처음 쓰면 Cloudflare 대시보드에서 R2 를 켜야 할 수 있습니다 (무료 사용량 안에서는 요금 없음).
+
+관리 도구 (`tools/admin.mjs`, 관리자 토큰은 `~/.luma-manager/license-admin-token`):
+
+```bash
+node tools/admin.mjs stats                 # 라이선스 수, 등록 컴퓨터, 플러그인별 다운로드
+node tools/admin.mjs find 고객@이메일        # 키를 잃어버린 고객 찾기
+node tools/admin.mjs reissue LUMA-....     # 새 키 발급 (이전 키는 해제)
+node tools/admin.mjs requires luma-color none   # 이 플러그인은 누구나 받게
+```
+
+순서: 매니저 0.2.0 배포 → `node tools/release.mjs move-to-r2` (기존 플러그인을 R2 로 복사하고 카탈로그 서명·배포).
+이후 플러그인 배포는 `release.mjs plugin` 이 자동으로 R2 에 올립니다.

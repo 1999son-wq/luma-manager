@@ -21,11 +21,14 @@ CREATE TABLE IF NOT EXISTS licenses (
   order_mac       TEXT UNIQUE,
   order_enc       TEXT,
   email_enc       TEXT,
+  email_mac       TEXT,                         -- find a buyer's keys for support
   claim_mac       TEXT UNIQUE,                  -- in-app purchase hand-off
   key_enc         TEXT,                         -- only until claimed, then cleared
   claimed_at      INTEGER,
   created_at      INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS licenses_email ON licenses(email_mac);
 
 CREATE TABLE IF NOT EXISTS activations (
   id              TEXT PRIMARY KEY,
@@ -46,3 +49,32 @@ CREATE TABLE IF NOT EXISTS rate_events (
   created_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS rate_events_lookup ON rate_events(bucket, subject_mac, created_at);
+
+-- Plug-in packages kept in the R2 bucket (binding PACKAGES).
+--   requires: 'none' (anyone), 'license' (any registered computer), 'pro' (paid key)
+CREATE TABLE IF NOT EXISTS packages (
+  object_key  TEXT PRIMARY KEY,
+  plugin_id   TEXT NOT NULL,
+  version     TEXT NOT NULL,
+  platform    TEXT NOT NULL,
+  requires    TEXT NOT NULL DEFAULT 'license',
+  sha256      TEXT NOT NULL,
+  size        INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS packages_plugin ON packages(plugin_id);
+
+-- One row per download served. license_id is the random license id, not the key.
+CREATE TABLE IF NOT EXISTS downloads (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  object_key  TEXT NOT NULL,
+  plugin_id   TEXT NOT NULL,
+  version     TEXT NOT NULL,
+  platform    TEXT NOT NULL,
+  kind        TEXT NOT NULL,                -- 'install' | 'update'
+  plan        TEXT,                         -- NULL for downloads without a license
+  license_id  TEXT,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS downloads_plugin ON downloads(plugin_id, kind);
+CREATE INDEX IF NOT EXISTS downloads_license ON downloads(license_id, created_at);

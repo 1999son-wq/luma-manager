@@ -3,22 +3,31 @@
 //
 //   node tools/release.mjs plugin --id ID --version X.Y.Z [--mac ZIP] [--win ZIP]
 //       [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT] [--title TEXT]
+//       [--requires none|license|pro]
 //       Publish a new version of a plug-in or app that is already in the
 //       catalog (a brand-new one needs its entry first: catalog.mjs add --template).
+//       The ZIPs go to Cloudflare R2 and are served by the license server
+//       only to registered computers (license-server/tools/admin.mjs put).
 //
 //   node tools/release.mjs manager --version X.Y.Z [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
 //       Publish LUMA Manager X.Y.Z. Takes the installers from the GitHub Actions
 //       build of that version; if the Mac build is missing (no runner), offers
 //       to build it on this Mac instead.
 //
+//   node tools/release.mjs move-to-r2 [--requires none|license|pro]
+//       Once: copy every plug-in ZIP the catalog still serves from GitHub
+//       Releases into R2, point the catalog at the license server, and ship
+//       it (serial +1). Release LUMA Manager 0.2.0 first: older managers
+//       show "update LUMA Manager" for plug-ins served from R2.
+//
 // Every step stops on the first problem, and the parts that reach customers
 // wait for a "y": uploading, then merging. In between it signs the catalog,
 // which asks for the signing key passphrase in this terminal.
 //
 // Steps: update ../luma-releases from GitHub, check the packages and record
-// them in catalog.json (serial +1), create the GitHub Release (or reuse one
-// whose files match), sign, open a pull request, merge, and check that the
-// published catalog verifies.
+// them in catalog.json (serial +1), upload them (plug-ins: R2; the manager:
+// a GitHub Release, or reuse one whose files match), sign, open a pull
+// request, merge, and check that the published catalog verifies.
 //
 // Options: --releases DIR (default ../luma-releases), --yes (no questions;
 // only for scripts), --dry-run (stop after updating catalog.json locally).
@@ -34,7 +43,10 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { verifySignature, validateCatalog } = require('../src/core/catalog.js');
-const { isValid } = require('../src/core/version.js');
+const { isValid, compare } = require('../src/core/version.js');
+const pkg = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8'));
+// Managers older than this cannot send the license token R2 downloads need.
+const R2_MIN_MANAGER = '0.2.0';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(here, '..');
@@ -221,27 +233,41 @@ async function releasePlugin(opts) {
   if (!entry) die(`${id} 가 카탈로그에 없습니다. 새 플러그인은 처음 한 번 catalog.mjs add --template 으로 항목을 만드세요.`);
   const name = typeof entry.name === 'string' ? entry.name : id;
 
+  const server = pkg.lumaManager.licenseUrl || die('package.json 에 lumaManager.licenseUrl 이 없습니다.');
+  const requires = opts.requires || 'license';
+  if (!['none', 'license', 'pro'].includes(requires)) die('--requires 는 none, license, pro 중 하나입니다.');
   step(`${name} ${version} 패키지 확인과 카탈로그 기록`);
   const files = [];
   const before = catalog.serial || 0;
+  const r2Url = (file) => `${server.replace(/\/$/, '')}/v1/packages/${id}/${encodeURIComponent(path.basename(file))}`;
   for (const [platform, file] of Object.entries(packages)) {
     if (!file) continue;
     const absolute = path.resolve(file);
-    const url = `https://github.com/${RELEASES_REPO}/releases/download/${tag}/${encodeURIComponent(path.basename(absolute))}`;
-    catalogTool(['add', '--catalog', catalogFile, '--plugin', id, '--platform', platform, '--version', version, '--zip', absolute, '--url', url, ...notesArgs(opts)]);
-    files.push(absolute);
+    catalogTool(['add', '--catalog', catalogFile, '--plugin', id, '--platform', platform, '--version', version, '--zip', absolute, '--url', r2Url(absolute), ...notesArgs(opts)]);
+    files.push({ platform, absolute });
   }
   // One release raises the serial once, however many platforms it carries.
   const updated = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
   updated.serial = before + 1;
+  const updatedEntry = [...updated.plugins, ...(updated.apps || [])].find((p) => p.id === id);
+  if (!updatedEntry.minManagerVersion || compare(updatedEntry.minManagerVersion, R2_MIN_MANAGER) < 0) updatedEntry.minManagerVersion = R2_MIN_MANAGER;
   fs.writeFileSync(catalogFile, `${JSON.stringify(updated, null, 2)}\n`);
   if (opts['dry-run']) { pending = null; console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}). 되돌리려면: git -C "${dir}" checkout -f main`); return; }
 
-  await publishRelease({ tag, title: opts.title || `${name} ${version}`, notes: `${name} ${version}. Install with LUMA Manager.`, files });
+  console.log('\n올릴 파일 (Cloudflare R2, 라이선스 등록한 컴퓨터만 받음):');
+  for (const f of files) console.log(`  ${path.basename(f.absolute)}  ${fs.statSync(f.absolute).size} bytes  sha256 ${sha256(f.absolute)}`);
+  if (!(await confirm('R2 에 올리고 라이선스 서버에 등록할까요? (영문 y)'))) die('업로드를 취소했습니다.');
+  const { putPackage } = await import('../license-server/tools/admin.mjs');
+  for (const f of files) {
+    step(`R2 업로드: ${path.basename(f.absolute)}`);
+    try {
+      await putPackage({ server, pluginId: id, platform: f.platform, version, zip: f.absolute, requires });
+    } catch (error) { die(error.message); }
+  }
   await signAndShip({
     dir, branch,
     title: `Catalog serial ${updated.serial}: ${name} ${version}`,
-    body: `${name} ${version} (${Object.keys(packages).filter((p) => packages[p]).join(' + ')}), Release ${tag}. Published with tools/release.mjs.`,
+    body: `${name} ${version} (${Object.keys(packages).filter((p) => packages[p]).join(' + ')}), Cloudflare R2. Published with tools/release.mjs.`,
   });
 }
 
@@ -340,9 +366,66 @@ async function releaseManager(opts) {
   }
 }
 
+// Plug-ins still downloaded from GitHub Releases move to R2.
+async function moveToR2(opts) {
+  const server = pkg.lumaManager.licenseUrl || die('package.json 에 lumaManager.licenseUrl 이 없습니다.');
+  const requires = opts.requires || 'license';
+  if (!['none', 'license', 'pro'].includes(requires)) die('--requires 는 none, license, pro 중 하나입니다.');
+  const branch = `release/move-to-r2-${Date.now()}`;
+  const dir = prepareReleases(opts, branch);
+  const catalogFile = path.join(dir, 'catalog.json');
+  const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
+  const live = catalog.manager && catalog.manager.latestVersion;
+  if (!live || compare(live, R2_MIN_MANAGER) < 0) {
+    if (!(await confirm(`배포된 매니저가 ${live || "(없음)"} 입니다. ${R2_MIN_MANAGER} 이전 매니저는 R2 플러그인을 받지 못하고 "매니저 업데이트"만 보입니다. 계속할까요?`))) die('매니저 0.2.0 을 먼저 배포하세요.');
+  }
+  const github = `https://github.com/${RELEASES_REPO}/releases/download/`;
+  const moves = [];
+  for (const entry of [...catalog.plugins, ...(catalog.apps || [])]) {
+    for (const [platform, build] of Object.entries(entry.platforms || {})) {
+      if (build.url && build.url.startsWith(github)) moves.push({ entry, platform, build });
+    }
+  }
+  if (!moves.length) { pending = null; git(dir, ['checkout', '--quiet', 'main'], { allowFail: true }); console.log('GitHub 에서 받는 플러그인이 없습니다. 할 일이 없습니다.'); return; }
+  console.log('\nR2 로 옮길 패키지:');
+  for (const m of moves) console.log(`  ${m.entry.id} ${m.platform} ${m.build.version || ''}  ${(m.build.size / 1e6).toFixed(1)} MB`);
+  if (!(await confirm(`${moves.length}개를 GitHub 에서 받아 R2 에 올리고 카탈로그를 바꿀까요? (영문 y)`))) die('취소했습니다.');
+
+  const { putPackage } = await import('../license-server/tools/admin.mjs');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'luma-r2-'));
+  try {
+    for (const m of moves) {
+      const name = decodeURIComponent(m.build.url.split('/').pop());
+      step(`${m.entry.id} ${m.platform}: ${name}`);
+      const response = await fetch(m.build.url, { redirect: 'follow' });
+      if (!response.ok) die(`${m.build.url} 받기 실패 (HTTP ${response.status})`);
+      const file = path.join(work, name);
+      fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+      if (sha256(file) !== m.build.sha256) die(`${name} 의 sha256 이 카탈로그와 다릅니다.`);
+      try {
+        const put = await putPackage({ server, pluginId: m.entry.id, platform: m.platform, version: m.build.version || '', zip: file, requires });
+        m.build.url = put.url;
+      } catch (error) { die(error.message); }
+      fs.rmSync(file, { force: true });
+      if (!m.entry.minManagerVersion || compare(m.entry.minManagerVersion, R2_MIN_MANAGER) < 0) m.entry.minManagerVersion = R2_MIN_MANAGER;
+    }
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+  catalog.serial = (catalog.serial || 0) + 1;
+  fs.writeFileSync(catalogFile, `${JSON.stringify(catalog, null, 2)}\n`);
+  validateCatalog(catalog);
+  await signAndShip({
+    dir, branch,
+    title: `Catalog serial ${catalog.serial}: plug-ins served from the license server`,
+    body: `${moves.length} packages moved from GitHub Releases to Cloudflare R2 (requires ${requires}). Published with tools/release.mjs move-to-r2.`,
+  });
+  console.log('\n확인 후 GitHub Releases 의 예전 플러그인 ZIP 은 지워도 됩니다 (지우기 전까지는 누구나 받을 수 있음).');
+}
+
 const opts = args(process.argv.slice(2));
 assumeYes = opts.yes === true;
-const commands = { plugin: releasePlugin, manager: releaseManager };
+const commands = { plugin: releasePlugin, manager: releaseManager, 'move-to-r2': moveToR2 };
 const command = commands[opts._[0]];
-if (!command) die('사용법: node tools/release.mjs plugin|manager [옵션]  (파일 맨 위 설명 참고)');
+if (!command) die('사용법: node tools/release.mjs plugin|manager|move-to-r2 [옵션]  (파일 맨 위 설명 참고)');
 await command(opts);

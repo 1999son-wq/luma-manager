@@ -47,6 +47,9 @@ window.LUMA_STRINGS = {
       releaseSelfConfirm: '이 컴퓨터의 등록을 해제할까요? 다시 쓰려면 키를 다시 입력해야 합니다.',
       notPersisted: '이 컴퓨터에는 안전한 저장소가 없어 키를 저장하지 않았습니다. 다시 실행하면 키를 다시 입력하세요.',
       removed: '이 컴퓨터의 라이선스 등록이 해제되었습니다. 키를 다시 등록하세요.',
+      later: '나중에 등록', registerLater: '라이선스 등록', privacy: '개인정보 처리방침', terms: '이용약관',
+      lostKey: '키를 잃어버렸어요', lostKeyBody: '구매하거나 등록할 때 쓴 이메일과 함께 {email} 로 연락 주세요. 확인 후 새 키를 보내 드리고 이전 키는 해제됩니다.',
+      lostKeyNoEmail: '등록된 다른 컴퓨터의 LUMA Manager에서 라이선스 → 키 보기로 확인할 수 있어요. 없으면 판매처에 문의해 주세요.',
       plans: { test: '테스트', pro: '정식' },
       errors: {
         INVALID_KEY: '라이선스 키 형식이 맞지 않습니다. LUMA-로 시작하는 키를 입력하세요.', UNKNOWN_KEY: '없는 라이선스 키입니다. 다시 확인해 주세요.',
@@ -57,6 +60,8 @@ window.LUMA_STRINGS = {
       },
     },
     errors: {
+      LICENSE_REQUIRED: '라이선스를 등록해야 플러그인을 받을 수 있습니다.', LICENSE_EXPIRED: '라이선스 확인이 오래되었습니다. 인터넷에 연결한 뒤 다시 시도하세요.',
+      NOT_ACTIVATED: '이 컴퓨터의 등록이 해제되었습니다. 키를 다시 등록하세요.', REVOKED: '더 이상 쓸 수 없는 라이선스 키입니다.', PLAN_REQUIRED: '이 플러그인은 정식 라이선스가 필요합니다.', RATE_LIMITED: '다운로드 요청이 너무 많습니다. 잠시 후 다시 시도하세요.',
       UPDATE_NOT_WRITABLE: 'LUMA Manager가 있는 폴더에 쓸 수 없습니다. 다운로드 페이지에서 새 버전을 받아 주세요.', NO_UPDATE: '이미 최신 버전입니다.',
       CATALOG_ROLLBACK: '서버가 이전보다 오래된 목록을 보내 왔습니다. 마지막으로 확인된 목록을 사용합니다.', MOVE_TO_APPLICATIONS: '응용 프로그램 폴더로 옮긴 뒤 다시 실행하세요.',
       AE_RUNNING: 'After Effects를 종료한 뒤 다시 시도하세요.',
@@ -115,6 +120,9 @@ window.LUMA_STRINGS = {
       releaseSelfConfirm: 'Release this computer? You will need to enter the key again to use it.',
       notPersisted: 'This computer has no secure storage, so the key was not saved. Enter it again after restarting.',
       removed: 'This computer was released from its license. Register the key again.',
+      later: 'Register later', registerLater: 'Register license', privacy: 'Privacy policy', terms: 'Terms of use',
+      lostKey: 'I lost my key', lostKeyBody: 'Write to {email} with the email you used to buy or register. We will send you a new key and turn off the old one.',
+      lostKeyNoEmail: 'On another registered computer, open License → Show key in LUMA Manager. Otherwise contact the seller.',
       plans: { test: 'Test', pro: 'Full' },
       errors: {
         INVALID_KEY: 'That is not a license key. Keys start with LUMA-.', UNKNOWN_KEY: 'This license key does not exist. Please check it.',
@@ -125,6 +133,8 @@ window.LUMA_STRINGS = {
       },
     },
     errors: {
+      LICENSE_REQUIRED: 'Register a license to download plug-ins.', LICENSE_EXPIRED: 'Your license has not been checked for a while. Connect to the internet and try again.',
+      NOT_ACTIVATED: 'This computer was released. Register the key again.', REVOKED: 'This license key can no longer be used.', PLAN_REQUIRED: 'This plug-in needs a full license.', RATE_LIMITED: 'Too many downloads. Try again in a while.',
       UPDATE_NOT_WRITABLE: 'LUMA Manager’s folder is not writable. Download the new version from the download page.', NO_UPDATE: 'Already up to date.',
       CATALOG_ROLLBACK: 'The server sent an older list than before. Using the last verified list.', MOVE_TO_APPLICATIONS: 'Move LUMA Manager to the Applications folder and open it again.',
       AE_RUNNING: 'Quit After Effects and try again.',
@@ -183,6 +193,9 @@ window.LUMA_STRINGS = {
       releaseSelfConfirm: 'このコンピュータの登録を解除しますか？再び使うにはキーの再入力が必要です。',
       notPersisted: 'このコンピュータには安全な保存領域がないため、キーを保存していません。再起動後にもう一度入力してください。',
       removed: 'このコンピュータのライセンス登録が解除されました。キーを再登録してください。',
+      later: 'あとで登録', registerLater: 'ライセンス登録', privacy: 'プライバシーポリシー', terms: '利用規約',
+      lostKey: 'キーをなくしました', lostKeyBody: '購入・登録時のメールアドレスを添えて {email} までご連絡ください。確認後、新しいキーをお送りし、以前のキーは無効になります。',
+      lostKeyNoEmail: '登録済みの別のコンピューターで LUMA Manager の ライセンス → キーを表示 から確認できます。ない場合は販売元にお問い合わせください。',
       plans: { test: 'テスト', pro: '製品版' },
       errors: {
         INVALID_KEY: 'ライセンスキーの形式が正しくありません。LUMA- で始まるキーを入力してください。', UNKNOWN_KEY: '存在しないライセンスキーです。もう一度確認してください。',
@@ -193,6 +206,8 @@ window.LUMA_STRINGS = {
       },
     },
     errors: {
+      LICENSE_REQUIRED: 'プラグインを入手するにはライセンスを登録してください。', LICENSE_EXPIRED: 'ライセンスの確認が古くなっています。インターネットに接続してもう一度お試しください。',
+      NOT_ACTIVATED: 'このコンピューターの登録は解除されました。キーをもう一度登録してください。', REVOKED: 'このライセンスキーは使用できません。', PLAN_REQUIRED: 'このプラグインには製品版ライセンスが必要です。', RATE_LIMITED: 'ダウンロードが多すぎます。しばらくしてからお試しください。',
       UPDATE_NOT_WRITABLE: 'LUMA Manager のフォルダーに書き込めません。ダウンロードページから新しいバージョンを入手してください。', NO_UPDATE: 'すでに最新です。',
       CATALOG_ROLLBACK: 'サーバーから以前より古いリストが返されました。最後に確認したリストを使用します。', MOVE_TO_APPLICATIONS: 'アプリケーションフォルダーに移動してから再度起動してください。',
       AE_RUNNING: 'After Effects を終了してから再試行してください。',

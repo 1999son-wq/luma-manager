@@ -39,7 +39,21 @@ const wrap = (sql, params = []) => ({
   all: async () => ({ results: db.prepare(sql).all(...params) }),
   run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...params).changes) } }),
 });
-const env = { ...JSON.parse(fs.readFileSync(secretsFile, 'utf8')), DB: { prepare: (sql) => wrap(sql) }, ALLOW_TEST_KEYS: process.env.ALLOW_TEST_KEYS ?? '1', PAYMENT_PROVIDER: 'none', TEST_KEYS_PER_HOUR: '50' };
+const secrets = JSON.parse(fs.readFileSync(secretsFile, 'utf8'));
+const tokenPublic = crypto.createPublicKey(crypto.createPrivateKey({ key: Buffer.from(secrets.TOKEN_SIGNING_KEY, 'base64'), format: 'der', type: 'pkcs8' }))
+  .export({ type: 'spki', format: 'der' }).toString('base64');
+// R2 stand-in: files under .local/packages/<plugin>/<file>.
+const packagesDir = path.join(dir, 'packages');
+const objectPath = (key) => path.join(packagesDir, ...key.split('/'));
+const PACKAGES = {
+  head: async (key) => (fs.existsSync(objectPath(key)) ? { size: fs.statSync(objectPath(key)).size } : null),
+  get: async (key) => (fs.existsSync(objectPath(key)) ? { size: fs.statSync(objectPath(key)).size, body: fs.readFileSync(objectPath(key)) } : null),
+};
+const env = {
+  ...secrets, TOKEN_PUBLIC_KEY: tokenPublic, DB: { prepare: (sql) => wrap(sql) }, PACKAGES,
+  ALLOW_TEST_KEYS: process.env.ALLOW_TEST_KEYS ?? '1', PAYMENT_PROVIDER: 'none', TEST_KEYS_PER_HOUR: '50',
+  SUPPORT_EMAIL: process.env.SUPPORT_EMAIL || 'support@example.com',
+};
 
 const port = Number(process.argv[2] || 8787);
 http.createServer(async (req, res) => {

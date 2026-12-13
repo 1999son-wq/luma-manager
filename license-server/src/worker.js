@@ -8,12 +8,19 @@
 //   POST /v1/checkout                payment page for an in-app purchase
 //   POST /v1/claim                   pick up the key of a finished purchase
 //   POST /v1/webhooks/lemonsqueezy   payment provider callback
-//   GET  /v1/admin/stats             counts only (Authorization: Bearer ADMIN_TOKEN)
+//   GET  /v1/packages/<plugin>/<file> plug-in package from R2 (Bearer <license token>)
+//   GET  /privacy, /terms            privacy policy and terms (Korean)
+//   GET  /v1/admin/stats             counts only            } Authorization:
+//   POST /v1/admin/license|find|revoke|release|reissue      }   Bearer ADMIN_TOKEN
+//   POST /v1/admin/packages, /v1/admin/requires             } (tools/admin.mjs)
 //
 // The app calls this from its main process, never from a web page, so no
 // CORS headers are sent and browsers cannot call it cross-site.
 
-import { activate, validate, deactivate, createTestLicense, claim, stats, LicenseError, MAX_DEVICES } from './licenses.js';
+import { activate, validate, deactivate, createTestLicense, claim, LicenseError, MAX_DEVICES } from './licenses.js';
+import { servePackage } from './packages.js';
+import { adminStats, adminLicense, adminFind, adminRevoke, adminRelease, adminReissue, adminPutPackage, adminSetRequires } from './admin.js';
+import { privacyPage, termsPage } from './pages.js';
 import { paymentsEnabled, createCheckout, handleWebhook } from './payments.js';
 import { sameBytes } from './crypto.js';
 
@@ -22,6 +29,10 @@ const MAX_BODY = 16 * 1024;
 const json = (status, body) => new Response(JSON.stringify(body), {
   status,
   headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+});
+
+const html = (body) => new Response(body, {
+  headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' },
 });
 
 async function readJson(request) {
@@ -50,9 +61,34 @@ export async function handle(request, env, { fetchImpl } = {}) {
   const ip = request.headers.get('CF-Connecting-IP') || '';
   const db = env.DB;
   try {
+    if (request.method === 'GET' && url.pathname.startsWith('/v1/packages/')) {
+      return await servePackage(db, env, request, decodeURIComponent(url.pathname.slice('/v1/packages/'.length)));
+    }
+    if (url.pathname.startsWith('/v1/admin/')) {
+      if (!adminAllowed(request, env)) return json(404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
+      const admin = {
+        'GET /v1/admin/stats': () => adminStats(db),
+        'POST /v1/admin/license': async () => adminLicense(db, env, await readJson(request)),
+        'POST /v1/admin/find': async () => adminFind(db, env, await readJson(request)),
+        'POST /v1/admin/revoke': async () => adminRevoke(db, env, await readJson(request)),
+        'POST /v1/admin/release': async () => adminRelease(db, env, await readJson(request)),
+        'POST /v1/admin/reissue': async () => adminReissue(db, env, await readJson(request)),
+        'POST /v1/admin/packages': async () => adminPutPackage(db, env, await readJson(request)),
+        'POST /v1/admin/requires': async () => adminSetRequires(db, env, await readJson(request)),
+      }[route];
+      if (!admin) return json(404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
+      return json(200, await admin());
+    }
     switch (route) {
+      case 'GET /privacy':
+        return html(privacyPage(env));
+      case 'GET /terms':
+        return html(termsPage(env));
       case 'GET /v1/config':
-        return json(200, { testKeys: env.ALLOW_TEST_KEYS === '1', payments: paymentsEnabled(env), maxDevices: MAX_DEVICES });
+        return json(200, {
+          testKeys: env.ALLOW_TEST_KEYS === '1', payments: paymentsEnabled(env), maxDevices: MAX_DEVICES,
+          supportEmail: env.SUPPORT_EMAIL || null, privacyUrl: `${url.origin}/privacy`, termsUrl: `${url.origin}/terms`,
+        });
       case 'POST /v1/licenses/test':
         await readJson(request);
         return json(201, await createTestLicense(db, env, { ip }));
@@ -68,9 +104,6 @@ export async function handle(request, env, { fetchImpl } = {}) {
         return json(200, await claim(db, env, { ...(await readJson(request)), ip }));
       case 'POST /v1/webhooks/lemonsqueezy':
         return json(200, await handleWebhook(db, env, request));
-      case 'GET /v1/admin/stats':
-        if (!adminAllowed(request, env)) return json(404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
-        return json(200, await stats(db));
       default:
         return json(404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
     }

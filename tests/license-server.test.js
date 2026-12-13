@@ -33,6 +33,7 @@ function secrets() {
       DATA_KEY: crypto.randomBytes(32).toString('base64'),
       TOKEN_SIGNING_KEY: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'),
       ADMIN_TOKEN: 'a'.repeat(40),
+      TOKEN_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
       ALLOW_TEST_KEYS: '1',
       PAYMENT_PROVIDER: 'none',
     },
@@ -44,7 +45,12 @@ async function server(extra = {}) {
   const { handle } = await import('../license-server/src/worker.js');
   const { env, publicKey } = secrets();
   const db = d1();
-  Object.assign(env, { DB: db }, extra);
+  const objects = new Map();
+  const PACKAGES = {
+    head: async (key) => (objects.has(key) ? { size: objects.get(key).length } : null),
+    get: async (key) => (objects.has(key) ? { size: objects.get(key).length, body: objects.get(key) } : null),
+  };
+  Object.assign(env, { DB: db, PACKAGES }, extra);
   const call = async (method, route, body, headers = {}) => {
     const response = await handle(new Request(`https://license.test${route}`, {
       method,
@@ -53,7 +59,8 @@ async function server(extra = {}) {
     }), env);
     return { status: response.status, body: await response.json() };
   };
-  return { env, db, call, publicKey };
+  const admin = (method, route, body) => call(method, route, body, { Authorization: `Bearer ${'a'.repeat(40)}` });
+  return { env, db, call, admin, objects, publicKey };
 }
 
 const device = (n, extra = {}) => ({ deviceId: `device-${n}-${'x'.repeat(24)}`, deviceName: `Studio Mac ${n}`, platform: 'mac', appVersion: '0.2.0', ...extra });
@@ -66,7 +73,8 @@ function verifyToken(token, publicKey) {
 
 test('test key: create, register two computers, refuse a third, free a slot', async () => {
   const { call, publicKey } = await server();
-  assert.deepEqual((await call('GET', '/v1/config')).body, { testKeys: true, payments: false, maxDevices: 2 });
+  const config = (await call('GET', '/v1/config')).body;
+  assert.deepEqual([config.testKeys, config.payments, config.maxDevices], [true, false, 2]);
 
   const created = await call('POST', '/v1/licenses/test', {});
   assert.equal(created.status, 201);
@@ -183,7 +191,8 @@ test('admin stats need the token and show counts only', async () => {
   assert.equal((await call('GET', '/v1/admin/stats')).status, 404);
   assert.equal((await call('GET', '/v1/admin/stats', undefined, { Authorization: 'Bearer wrong' })).status, 404);
   const stats = await call('GET', '/v1/admin/stats', undefined, { Authorization: `Bearer ${'a'.repeat(40)}` });
-  assert.deepEqual(stats.body, { licenses: [{ plan: 'test', source: 'test', status: 'active', n: 1 }], activeDevices: [{ plan: 'test', n: 1 }] });
+  assert.deepEqual(stats.body.licenses, [{ plan: 'test', source: 'test', status: 'active', n: 1 }]);
+  assert.deepEqual(stats.body.activeDevices, [{ plan: 'test', n: 1 }]);
 });
 
 test('payments: off by default, and when on the purchase reaches the app once', async () => {
@@ -268,7 +277,7 @@ test('app: off without a server or key, first run offers test keys', async () =>
   const { license } = await client(srv);
   const first = await license.status({ refresh: true });
   assert.equal(first.registered, false);
-  assert.deepEqual(first.config, { testKeys: true, payments: false, maxDevices: 2 });
+  assert.deepEqual([first.config.testKeys, first.config.payments, first.config.maxDevices], [true, false, 2]);
 });
 
 test('app: create a key, register two computers, keep the key encrypted on disk', async () => {
@@ -364,4 +373,181 @@ test('app: offline keeps the stored license, and in-app purchase picks up the ke
   assert.equal(status.registered, true);
   assert.equal(status.valid, true);
   assert.equal(status.notice.code, 'LICENSE_OFFLINE');
+});
+
+// ---------- packages (R2), admin tools, legal pages ----------
+
+async function withPackage(srv, { pluginId = 'luma-color', file = 'LUMAColor-mac-1.0.14.zip', requires, bytes = Buffer.from('zip-bytes-' + file) } = {}) {
+  const objectKey = `${pluginId}/${file}`;
+  srv.objects.set(objectKey, bytes);
+  const put = await srv.admin('POST', '/v1/admin/packages', {
+    objectKey, pluginId, version: '1.0.14', platform: 'mac', sha256: crypto.createHash('sha256').update(bytes).digest('hex'), size: bytes.length, requires,
+  });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  return { objectKey, bytes };
+}
+
+async function download(srv, objectKey, { token, kind } = {}) {
+  const { handle } = await import('../license-server/src/worker.js');
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (kind) headers['X-Luma-Kind'] = kind;
+  const response = await handle(new Request(`https://license.test/v1/packages/${objectKey}`, { headers }), srv.env);
+  const body = Buffer.from(await response.arrayBuffer());
+  return { status: response.status, body, json: () => JSON.parse(body.toString('utf8')) };
+}
+
+test('packages: only registered computers download, and every download is counted', async () => {
+  const srv = await server();
+  const { objectKey, bytes } = await withPackage(srv);
+  assert.equal((await download(srv, objectKey)).json().error.code, 'LICENSE_REQUIRED');
+  assert.equal((await download(srv, objectKey, { token: 'forged.token' })).status, 401);
+  assert.equal((await download(srv, 'luma-color/missing.zip')).status, 404);
+  assert.equal((await download(srv, '../secrets')).status, 404);
+
+  const { key } = (await srv.call('POST', '/v1/licenses/test', {})).body;
+  const { token } = (await srv.call('POST', '/v1/activate', { key, ...device(1) })).body;
+  const ok = await download(srv, objectKey, { token });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.body, bytes);
+  await download(srv, objectKey, { token, kind: 'update' });
+  await download(srv, objectKey, { token, kind: 'update' });
+
+  const stats = (await srv.admin('GET', '/v1/admin/stats')).body;
+  assert.deepEqual(stats.downloads, [
+    { plugin: 'luma-color', kind: 'install', plan: 'test', n: 1 },
+    { plugin: 'luma-color', kind: 'update', plan: 'test', n: 2 },
+  ]);
+  assert.deepEqual(stats.installers, [{ plugin: 'luma-color', licenses: 1 }]);
+
+  // A released computer or a revoked key loses access at once, even with a valid token.
+  await srv.call('POST', '/v1/deactivate', { key, ...device(1) });
+  assert.equal((await download(srv, objectKey, { token })).json().error.code, 'NOT_ACTIVATED');
+  const again = (await srv.call('POST', '/v1/activate', { key, ...device(1) })).body.token;
+  await srv.admin('POST', '/v1/admin/revoke', { key });
+  assert.equal((await download(srv, objectKey, { token: again })).json().error.code, 'REVOKED');
+});
+
+test('packages: free, license and paid levels; a token from another server is refused', async () => {
+  const srv = await server();
+  const free = await withPackage(srv, { pluginId: 'luma-free', file: 'free.zip', requires: 'none' });
+  const paid = await withPackage(srv, { pluginId: 'luma-pro', file: 'pro.zip', requires: 'license' });
+  assert.equal((await download(srv, free.objectKey)).status, 200);
+  const { key } = (await srv.call('POST', '/v1/licenses/test', {})).body;
+  const { token } = (await srv.call('POST', '/v1/activate', { key, ...device(1) })).body;
+  assert.equal((await download(srv, paid.objectKey, { token })).status, 200);
+
+  // Make luma-pro paid: a test key no longer gets it.
+  assert.deepEqual((await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'pro' })).body, { pluginId: 'luma-pro', requires: 'pro', packages: 1 });
+  assert.equal((await download(srv, paid.objectKey, { token })).json().error.code, 'PLAN_REQUIRED');
+
+  const other = await server();
+  const foreign = (await other.call('POST', '/v1/activate', { key: (await other.call('POST', '/v1/licenses/test', {})).body.key, ...device(1) })).body.token;
+  assert.equal((await download(srv, free.objectKey, { token: foreign })).status, 401);
+
+  // Registering a package needs the file in R2 first, with the same size.
+  assert.equal((await srv.admin('POST', '/v1/admin/packages', { objectKey: 'luma-x/x.zip', pluginId: 'luma-x', version: '1', platform: 'mac', sha256: 'a'.repeat(64), size: 3 })).status, 404);
+  srv.objects.set('luma-x/x.zip', Buffer.from('abcd'));
+  assert.equal((await srv.admin('POST', '/v1/admin/packages', { objectKey: 'luma-x/x.zip', pluginId: 'luma-x', version: '1', platform: 'mac', sha256: 'a'.repeat(64), size: 3 })).status, 409);
+  assert.equal((await srv.call('POST', '/v1/admin/packages', {})).status, 404, 'admin routes are hidden without the token');
+});
+
+test('packages: one license cannot pull more than 60 downloads an hour', async () => {
+  const srv = await server();
+  const { objectKey } = await withPackage(srv);
+  const { key } = (await srv.call('POST', '/v1/licenses/test', {})).body;
+  const { token } = (await srv.call('POST', '/v1/activate', { key, ...device(1) })).body;
+  for (let i = 0; i < 60; i++) assert.equal((await download(srv, objectKey, { token })).status, 200);
+  assert.equal((await download(srv, objectKey, { token })).status, 429);
+});
+
+test('admin: look up, release a computer, find by e-mail and reissue a lost key', async () => {
+  const config = { PAYMENT_PROVIDER: 'lemonsqueezy', LEMONSQUEEZY_API_KEY: 'k', LEMONSQUEEZY_STORE_ID: '1', LEMONSQUEEZY_VARIANT_ID: '2', LEMONSQUEEZY_WEBHOOK_SECRET: 'whsec' };
+  const srv = await server(config);
+  const claimCode = crypto.randomBytes(24).toString('base64url');
+  const event = JSON.stringify({ meta: { event_name: 'order_created', custom_data: { claim: claimCode } }, data: { id: 77, attributes: { status: 'paid', user_email: 'Buyer@Example.com' } } });
+  await srv.call('POST', '/v1/webhooks/lemonsqueezy', event, { 'X-Signature': crypto.createHmac('sha256', 'whsec').update(event).digest('hex') });
+  const { key } = (await srv.call('POST', '/v1/claim', { claim: claimCode })).body;
+  await srv.call('POST', '/v1/activate', { key, ...device(1) });
+
+  const info = (await srv.admin('POST', '/v1/admin/license', { key })).body;
+  assert.equal(info.plan, 'pro');
+  assert.equal(info.email, 'Buyer@Example.com');
+  assert.equal(info.devices.length, 1);
+  const released = (await srv.admin('POST', '/v1/admin/release', { licenseId: info.id, activationId: info.devices[0].activationId })).body;
+  assert.equal(released.devices.length, 0);
+
+  const found = (await srv.admin('POST', '/v1/admin/find', { email: ' buyer@example.COM ' })).body;
+  assert.deepEqual(found.licenses.map((l) => l.id), [info.id]);
+
+  const reissued = (await srv.admin('POST', '/v1/admin/reissue', { licenseId: info.id })).body;
+  assert.match(reissued.key, /^LUMA-/);
+  assert.notEqual(reissued.key, key);
+  assert.equal((await srv.call('POST', '/v1/activate', { key, ...device(1) })).body.error.code, 'REVOKED');
+  const fresh = await srv.call('POST', '/v1/activate', { key: reissued.key, ...device(1) });
+  assert.equal(fresh.body.license.plan, 'pro');
+  assert.equal((await srv.admin('POST', '/v1/admin/find', { email: 'buyer@example.com' })).body.licenses.length, 2);
+  assert.ok(!JSON.stringify(srv.db.raw.prepare('SELECT * FROM licenses').all()).toLowerCase().includes('buyer@example.com'));
+});
+
+test('privacy policy, terms and config for the app', async () => {
+  const srv = await server({ SUPPORT_EMAIL: 'help@luma.test', OPERATOR_NAME: 'LUMA <Studio>' });
+  const { handle } = await import('../license-server/src/worker.js');
+  for (const route of ['/privacy', '/terms']) {
+    const response = await handle(new Request(`https://license.test${route}`), srv.env);
+    const text = await response.text();
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('Content-Type'), /text\/html/);
+    assert.ok(text.includes('help@luma.test'));
+    assert.ok(text.includes('LUMA &lt;Studio&gt;') && !text.includes('<Studio>'), 'operator name is escaped');
+  }
+  const config = (await srv.call('GET', '/v1/config')).body;
+  assert.equal(config.supportEmail, 'help@luma.test');
+  assert.equal(config.privacyUrl, 'https://license.test/privacy');
+});
+
+test('app: plug-in downloads carry the license token; the report summary has no key', async () => {
+  const { download: fetchPackage } = require('../src/core/download');
+  const srv = await server();
+  const { objectKey, bytes } = await withPackage(srv);
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  const url = `https://license.test/v1/packages/${objectKey}`;
+  const a = await client(srv);
+  const fetchImpl = (u, options) => import('../license-server/src/worker.js').then(({ handle }) => handle(new Request(u, options), srv.env));
+  const get = async (headers) => fetchPackage({ url, sha256, size: bytes.length, destination: path.join(a.dir, `p-${Math.random()}.zip`), fetchImpl, headers });
+
+  // Not registered: the server refuses with a code the app understands.
+  assert.deepEqual(await a.license.downloadHeaders(url, { kind: 'install' }), { 'X-Luma-Kind': 'install' });
+  await assert.rejects(get(await a.license.downloadHeaders(url, { kind: 'install' })), { code: 'LICENSE_REQUIRED' });
+  assert.equal((await a.license.summary()).registered, false);
+
+  const created = await a.license.generateTestKey();
+  // Other hosts (GitHub) never see the token.
+  assert.deepEqual(await a.license.downloadHeaders('https://github.com/x.zip', { kind: 'install' }), {});
+  const headers = await a.license.downloadHeaders(url, { kind: 'update' });
+  assert.match(headers.Authorization, /^Bearer /);
+  assert.equal(headers['X-Luma-Kind'], 'update');
+  await get(headers);
+
+  const summary = await a.license.summary();
+  assert.equal(summary.plan, 'test');
+  assert.equal(summary.devices, '1/2');
+  assert.equal(summary.tokenValid, true);
+  assert.ok(!JSON.stringify(summary).includes(created.key.slice(-10)), 'no key in the summary');
+
+  const stats = await srv.admin('GET', '/v1/admin/stats');
+  assert.equal(JSON.stringify(stats.body).includes('update'), true);
+});
+
+test('app: the device list gets the Mac model, never the computer name', async () => {
+  const dir = await tempDir();
+  const exec = async (file) => (file.endsWith('sysctl') ? { code: 0, stdout: 'Mac15,6\n', stderr: '' } : { code: 1, stdout: '', stderr: '' });
+  const bodies = [];
+  const license = createLicenseClient({
+    host: createHost({ platform: 'darwin', home: '/Users/t', root: dir, exec }), serverUrl: 'https://license.test', publicKeys: ['x'],
+    fetchImpl: async (u, options) => { bodies.push(JSON.parse(options.body)); return new Response('{"error":{"code":"UNKNOWN_KEY"}}', { status: 404 }); },
+    storage: { available: () => false },
+  });
+  await assert.rejects(license.activate('LUMA-AAAAA-BBBBB-CCCCC-DDDDD'));
+  assert.equal(bodies[0].deviceName, 'Mac (Mac15,6)');
 });

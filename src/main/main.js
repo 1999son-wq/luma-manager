@@ -56,6 +56,8 @@ const manager = createManager({
     prompt: 'LUMA Manager needs your password to install After Effects plug-ins.',
     workDir: path.join(host.paths.appData, 'Elevation'),
   }),
+  // Package downloads from the license server carry the license token.
+  downloadHeaders: (url, options) => license.downloadHeaders(url, options),
 });
 
 // Licensing (off until the server URL and its public key are set).
@@ -202,6 +204,7 @@ ipcMain.handle('luma:report', async (_event, { locale } = {}) => {
     app: { version: app.getVersion(), electron: process.versions.electron, packaged: app.isPackaged, locale: typeof locale === 'string' ? locale.slice(0, 8) : app.getLocale() },
     os: { platform: process.platform, release: os.release(), arch: process.arch, version: typeof os.version === 'function' ? os.version() : '' },
     status, statusError, lastError,
+    license: await license.summary().catch(() => null),
     logLines: await log.tail(),
     redactWith: { home: os.homedir(), user: os.userInfo().username },
   });
