@@ -209,7 +209,11 @@
     const list = $('ae-list');
     list.replaceChildren();
     const installs = ui.status.aeInstalls;
-    if (!installs.length) { list.append(el('p', { class: 'note' }, t().noAe)); return; }
+    const pick = (label, cls) => el('button', { type: 'button', class: cls, disabled: Boolean(ui.working), onclick: pickAeFolder }, label);
+    if (!installs.length) {
+      list.append(el('p', { class: 'note' }, t().noAe), pick(t().pickAeButton, 'primary'));
+      return;
+    }
     for (const ae of installs) {
       const checked = ui.selectedTargets.includes(ae.pluginDir);
       list.append(el('label', { class: `chip${checked ? ' on' : ''}`, title: ae.pluginDir },
@@ -223,8 +227,28 @@
             render();
           },
         }),
-        ae.name.replace(/^Adobe /, '')));
+        ae.name.replace(/^Adobe /, ''),
+        ae.custom ? el('button', {
+          type: 'button', class: 'chip-remove', title: t().removeAeFolder, 'aria-label': t().removeAeFolder, disabled: Boolean(ui.working),
+          onclick: async (event) => {
+            event.preventDefault();
+            const response = await api.removeAeFolder(ae.pluginDir);
+            if (response.error) toast(errorText(response.error), 'error');
+            await load();
+          },
+        }, '×') : null));
     }
+    list.append(pick(t().pickAeMore, 'link ae-pick'));
+  }
+
+  // When AE was not found where Adobe puts it: let the user point at it.
+  async function pickAeFolder() {
+    const response = await api.pickAeFolder(t().pickAeTitle);
+    if (response.error) { toast(errorText(response.error), 'error'); return; }
+    if (!response.result) return;
+    await load();
+    const name = response.result.name.replace(/^Adobe /, '');
+    toast(fill(response.result.added ? t().aeAdded : t().aeKnown, { name }), response.result.added ? 'success' : 'info');
   }
 
   const sameTargets = (a, b) => a.length === b.length && a.every((x) => b.includes(x));

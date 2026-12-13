@@ -12,7 +12,7 @@ if (requestFlag !== -1) {
 }
 
 const os = require('node:os');
-const { app, BrowserWindow, ipcMain, net, shell, Menu, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, net, shell, Menu, clipboard, dialog } = require('electron');
 const { createHost } = require('../core/host');
 const { createManager } = require('../core/manager');
 const { runElevated } = require('../core/elevate');
@@ -192,6 +192,31 @@ ipcMain.handle('luma:settings', async (_event, settings) => {
   if (settings && typeof settings.language === 'string') allowed.language = settings.language.slice(0, 8);
   if (settings && Array.isArray(settings.aeTargets)) allowed.aeTargets = settings.aeTargets.map(String);
   return { result: await manager.saveSettings(allowed) };
+});
+
+// The folder comes from the system dialog, never from the page.
+ipcMain.handle('luma:pick-ae-folder', async (_event, { title } = {}) => {
+  try {
+    const picked = await dialog.showOpenDialog(window, {
+      title: typeof title === 'string' ? title.slice(0, 120) : undefined,
+      defaultPath: host.paths.applications,
+      properties: ['openDirectory', 'dontAddToRecent'],
+    });
+    if (picked.canceled || !picked.filePaths.length) return { result: null };
+    const result = await manager.addAeFolder(picked.filePaths[0]);
+    log.write('ae folder', { added: result.added ? 'yes' : 'known', ae: diagnostics.aeLabel(result.pluginDir) });
+    return { result };
+  } catch (error) {
+    return serializeError(error, 'pick ae folder');
+  }
+});
+
+ipcMain.handle('luma:remove-ae-folder', async (_event, { pluginDir } = {}) => {
+  try {
+    return { result: await manager.removeAeFolder(String(pluginDir)) };
+  } catch (error) {
+    return serializeError(error, 'remove ae folder');
+  }
 });
 
 ipcMain.handle('luma:open', async (_event, { url }) => {

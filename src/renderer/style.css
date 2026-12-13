@@ -65,6 +65,10 @@ button.link { background: none; border: none; padding: 0; color: var(--accent); 
 .chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; user-select: none; }
 .chip.on { border-color: var(--accent); background: rgba(124, 140, 255, .12); }
 .chip input { accent-color: var(--accent); margin: 0; }
+.ae-list > .note { flex-basis: 100%; margin: 0; }
+.chip-remove { background: none; border: none; padding: 0 2px; line-height: 1; font-size: 15px; color: var(--muted); }
+.chip-remove:hover:not(:disabled) { color: var(--error); }
+button.ae-pick { align-self: center; font-size: 12px; }
 
 .plugins { display: grid; gap: 12px; }
 .card { display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }

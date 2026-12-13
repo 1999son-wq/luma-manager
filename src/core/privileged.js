@@ -78,11 +78,25 @@ async function copyRegularFile(from, to, maxSize) {
   }
 }
 
-// AE installs this side is willing to write into.
-async function checkedAfterEffects(host) {
+// AE installs this side is willing to write into. `requested` are the
+// folders named in the request: on macOS one the scan missed (AE moved out
+// of /Applications/Adobe After Effects*, picked by the user) is accepted
+// after the same checks: a real AE top folder, owned by root, not writable
+// by others, and holding Adobe's app. Windows uses only the scan and the
+// registry (HKLM), which the user cannot change.
+async function checkedAfterEffects(host, requested = []) {
   const P = host.path;
+  const candidates = await host.findAfterEffects();
+  if (host.key === 'mac') {
+    const known = new Set(candidates.map((ae) => P.resolve(ae.pluginDir)));
+    for (const dir of new Set(requested.map((d) => P.resolve(d)))) {
+      if (known.has(dir) || P.basename(dir) !== 'Plug-ins') continue;
+      const ae = await host.inspectAfterEffectsFolder(dir);
+      if (ae && P.resolve(ae.pluginDir) === dir) { candidates.push(ae); known.add(dir); }
+    }
+  }
   const result = [];
-  for (const ae of await host.findAfterEffects()) {
+  for (const ae of candidates) {
     try {
       const folder = await assertRealPath(host, P.dirname(ae.pluginDir));
       const pluginDir = await assertRealPath(host, ae.pluginDir);
@@ -120,7 +134,7 @@ async function runRequest(host, request, { keys } = {}) {
   const components = build.components.filter((c) => c.type === 'ae-plugin');
   const allowedNames = new Set(components.map((c) => P.basename(c.source)));
 
-  const pluginDirs = await checkedAfterEffects(host);
+  const pluginDirs = await checkedAfterEffects(host, [...request.aeTargets, ...request.removeDests.map((d) => P.dirname(d))]);
   const inPluginDir = (dest) => {
     const resolved = P.resolve(dest);
     return pluginDirs.some((dir) => P.dirname(resolved) === dir) && allowedNames.has(P.basename(resolved));

@@ -40,6 +40,10 @@ tests/           node:test 단위 테스트, tests/e2e Electron 통합 테스트
 | `user-files` | `~/Library/Application Support/<dest>` | `%APPDATA%\<dest>` | 사용자 |
 | `app` (별도 프로그램) | `/Applications/` (쓰기 권한이 없으면 `~/Applications/`) | `%LOCALAPPDATA%\Programs\` + 시작 메뉴 바로가기(`shortcut: true`) | 사용자 |
 
+Windows의 After Effects는 `C:\Program Files\Adobe` 밖(다른 드라이브, 직접 고른 폴더)에 설치돼 있어도 찾습니다. 0.1.8부터 After Effects가 설치할 때 남기는 레지스트리 값 `HKLM\SOFTWARE\Adobe\After Effects\<버전>\PluginInstallPath`를 읽기 때문입니다. 그 폴더의 상위 폴더에 `AfterFX.exe`가 있을 때만 인정하므로, 지운 버전의 남은 값은 무시됩니다. 사용자가 쓸 수 있는 폴더면 관리자 권한 없이 설치합니다.
+
+그래도 찾지 못하면 "설치할 After Effects" 칸에서 **폴더 지정**으로 After Effects 폴더를 직접 고를 수 있습니다(`settings.aeFolders`). `Adobe After Effects 2025` 같은 최상위 폴더나 그 안의 `Plug-ins`·`Support Files`·`.app`을 골라도 같은 설치로 인식하고, macOS는 After Effects 앱, Windows는 `Support Files\AfterFX.exe`와 `Plug-ins` 폴더가 실제로 있을 때만 받아들입니다. 폴더 경로는 웹 화면이 아니라 시스템 폴더 선택 창에서만 받습니다. 관리자 권한 단계는 고른 폴더를 그대로 믿지 않습니다. macOS는 그 폴더가 root 소유이고 Adobe 앱(`com.adobe.AfterEffects`)이 들어 있는지 다시 확인하고, Windows는 Program Files와 레지스트리에서 찾은 폴더만 받습니다. 그래서 Windows에서 관리자 권한이 필요한 폴더는 직접 지정할 수 없다고 안내합니다(Creative Cloud로 설치했다면 레지스트리로 찾습니다). 목록에서 빼도(×) 이미 설치된 플러그인은 그대로 둡니다.
+
 `app` 형식(예: Render Manager)은 After Effects와 상관없는 독립 프로그램입니다. 카탈로그의 `plugins`가 아니라 `apps` 목록에 넣습니다. LUMA Manager 0.1.1 이하는 `plugins` 안의 모르는 형식을 만나면 카탈로그 전체를 거부하지만, `apps` 목록은 무시하기 때문입니다. Windows 항목에는 실행 파일 이름 `exe`가 필요합니다. After Effects가 실행 중이어도 설치할 수 있습니다. 대신 그 프로그램이 실행 중이면 설치·삭제를 막습니다. 패키지 안의 심볼릭 링크는 `app` 안에서, 같은 앱 안을 가리킬 때만 허용합니다(Electron 프레임워크용).
 
 0.1.2부터는 모르는 구성 요소 형식이 있어도 카탈로그 전체를 거부하지 않습니다. 그 항목만 "매니저 업데이트 필요"로 표시합니다.
