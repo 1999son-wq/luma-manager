@@ -4,6 +4,9 @@
 //   node tools/release.mjs plugin --id ID --version X.Y.Z [--mac ZIP] [--win ZIP]
 //       [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT] [--title TEXT]
 //       [--requires free|license|pro]   (default: the plug-in's current level)
+//       [--components FILE]   (JSON list: the new package's components, for
+//                              a release that changes them, e.g. ScriptUI -> CEP)
+//       [--min-manager X.Y.Z] (the oldest LUMA Manager that may install it)
 //       Publish a new version of a plug-in or app that is already in the
 //       catalog (a brand-new one needs its entry first: catalog.mjs add --template).
 //       The ZIPs go to Cloudflare R2 and are served by the license server
@@ -232,6 +235,21 @@ async function releasePlugin(opts) {
   const entry = [...catalog.plugins, ...(catalog.apps || [])].find((p) => p.id === id);
   if (!entry) die(`${id} 가 카탈로그에 없습니다. 새 플러그인은 처음 한 번 catalog.mjs add --template 으로 항목을 만드세요.`);
   const name = typeof entry.name === 'string' ? entry.name : id;
+  if (opts['min-manager'] !== undefined && !isValid(opts['min-manager'])) die(`--min-manager 버전 형식이 잘못됐습니다: ${opts['min-manager']}`);
+  if (opts.components) {
+    // The released platforms get the new component list before their packages are checked against it.
+    let components;
+    try { components = JSON.parse(fs.readFileSync(opts.components, 'utf8')); } catch (error) { die(`--components 를 읽을 수 없습니다: ${error.message}`); }
+    if (!Array.isArray(components) || !components.length || components.some((c) => !c || typeof c.type !== 'string' || typeof c.source !== 'string')) {
+      die('--components 는 {"type", "source", ...} 항목의 JSON 배열이어야 합니다.');
+    }
+    for (const platform of Object.keys(packages).filter((p) => packages[p])) {
+      entry.platforms = entry.platforms || {};
+      entry.platforms[platform] = Object.assign({}, entry.platforms[platform], { components });
+    }
+    fs.writeFileSync(catalogFile, `${JSON.stringify(catalog, null, 2)}\n`);
+    console.log(`구성 요소 변경: ${components.map((c) => `${c.type} ${c.source}`).join(', ')}`);
+  }
 
   const server = pkg.lumaManager.licenseUrl || die('package.json 에 lumaManager.licenseUrl 이 없습니다.');
   // Without --requires the plug-in keeps the level it has on the server.
@@ -251,6 +269,9 @@ async function releasePlugin(opts) {
   const updated = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
   updated.serial = before + 1;
   const updatedEntry = [...updated.plugins, ...(updated.apps || [])].find((p) => p.id === id);
+  if (opts['min-manager'] && (!updatedEntry.minManagerVersion || compare(updatedEntry.minManagerVersion, opts['min-manager']) < 0)) {
+    updatedEntry.minManagerVersion = opts['min-manager'];
+  }
   if (!updatedEntry.minManagerVersion || compare(updatedEntry.minManagerVersion, R2_MIN_MANAGER) < 0) updatedEntry.minManagerVersion = R2_MIN_MANAGER;
   fs.writeFileSync(catalogFile, `${JSON.stringify(updated, null, 2)}\n`);
   if (opts['dry-run']) { pending = null; console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}). 되돌리려면: git -C "${dir}" checkout -f main`); return; }

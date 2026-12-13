@@ -116,6 +116,15 @@ $NODE tools/release.mjs plugin --id luma-cel-smear --version 0.3.7 \
 $NODE tools/release.mjs manager --version 0.1.6 --notes-ko "변경 내용" --notes-en "What changed"
 ```
 
+구성 요소가 바뀌는 릴리스(예: LUMA Toolkit을 ScriptUI 패널에서 서명된 CEP 패널로)에는 `--components`로 새 목록(JSON 배열)을, `--min-manager`로 그 패키지를 설치할 수 있는 가장 오래된 매니저 버전을 줍니다. 업데이트할 때 매니저는 새 목록에 없는 이전 파일(예: ScriptUI 패널)을 지웁니다.
+
+```bash
+$NODE tools/release.mjs plugin --id mykit --version 0.4.0 \
+  --mac ../mykit/dist/LUMAToolkit-CEP-mac-0.4.0.zip --win ../mykit/dist/LUMAToolkit-CEP-win-0.4.0.zip \
+  --components ../mykit/packaging/cep/components.json --min-manager 0.2.2 \
+  --notes-ko "변경 내용" --notes-en "What changed" --notes-ja "変更内容"
+```
+
 스크립트가 하는 일:
 1. `../luma-releases`를 GitHub 최신 상태로 맞춥니다. 커밋 안 된 변경이 있으면 멈춥니다.
 2. 패키지를 검사하고 `catalog.json`에 기록합니다(serial +1).
