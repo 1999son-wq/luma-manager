@@ -517,6 +517,17 @@ test('privacy policy, terms and config for the app', async () => {
   const config = (await srv.call('GET', '/v1/config')).body;
   assert.equal(config.supportEmail, 'help@luma.test');
   assert.equal(config.privacyUrl, 'https://license.test/privacy');
+
+  // The same text as plain data for the app, and the agreed version recorded.
+  const legal = (await srv.call('GET', '/v1/legal')).body;
+  assert.equal(legal.version, config.legalVersion);
+  assert.equal(legal.terms.title, 'LUMA 이용약관');
+  assert.ok(JSON.stringify(legal.privacy.blocks).includes('help@luma.test'));
+  const { key } = (await srv.call('POST', '/v1/licenses/test', { agreed: legal.version })).body;
+  await srv.call('POST', '/v1/activate', { key, ...device(1), agreed: legal.version });
+  await srv.call('POST', '/v1/activate', { key, ...device(1), agreed: legal.version }); // same computer again: no new record
+  const consents = srv.db.raw.prepare('SELECT * FROM consents').all();
+  assert.deepEqual(consents.map((c) => [c.legal_version, c.activation_id ? 'device' : 'key']), [[legal.version, 'key'], [legal.version, 'device']]);
 });
 
 test('app: plug-in downloads carry the license token; the report summary has no key', async () => {

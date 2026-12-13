@@ -20,7 +20,7 @@
 import { activate, validate, deactivate, createTestLicense, claim, LicenseError, MAX_DEVICES } from './licenses.js';
 import { servePackage } from './packages.js';
 import { adminStats, adminLicense, adminFind, adminRevoke, adminRelease, adminReissue, adminPutPackage, adminSetRequires } from './admin.js';
-import { privacyPage, termsPage } from './pages.js';
+import { privacyPage, termsPage, legalData, LEGAL_VERSION } from './pages.js';
 import { paymentsEnabled, createCheckout, handleWebhook } from './payments.js';
 import { sameBytes } from './crypto.js';
 
@@ -88,10 +88,14 @@ export async function handle(request, env, { fetchImpl } = {}) {
         return json(200, {
           testKeys: env.ALLOW_TEST_KEYS === '1', payments: paymentsEnabled(env), maxDevices: MAX_DEVICES,
           supportEmail: env.SUPPORT_EMAIL || null, privacyUrl: `${url.origin}/privacy`, termsUrl: `${url.origin}/terms`,
+          legalVersion: LEGAL_VERSION,
         });
-      case 'POST /v1/licenses/test':
-        await readJson(request);
-        return json(201, await createTestLicense(db, env, { ip }));
+      case 'POST /v1/licenses/test': {
+        const body = await readJson(request);
+        return json(201, await createTestLicense(db, env, { ip, agreed: body && body.agreed }));
+      }
+      case 'GET /v1/legal':
+        return json(200, legalData(env));
       case 'POST /v1/activate':
         return json(200, await activate(db, env, await readJson(request)));
       case 'POST /v1/validate':

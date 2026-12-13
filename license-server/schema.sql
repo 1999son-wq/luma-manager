@@ -78,3 +78,14 @@ CREATE TABLE IF NOT EXISTS downloads (
 );
 CREATE INDEX IF NOT EXISTS downloads_plugin ON downloads(plugin_id, kind);
 CREATE INDEX IF NOT EXISTS downloads_license ON downloads(license_id, created_at);
+
+-- Which version of the terms and privacy policy was agreed to in the app,
+-- when a key was created (activation_id NULL) or a computer registered.
+CREATE TABLE IF NOT EXISTS consents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  license_id TEXT NOT NULL,
+  activation_id TEXT,
+  legal_version TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS consents_license ON consents (license_id);
