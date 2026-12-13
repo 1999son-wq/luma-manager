@@ -124,7 +124,7 @@ R2 를 처음 쓰면 Cloudflare 대시보드에서 R2 를 켜야 할 수 있습�
 node tools/admin.mjs stats                 # 라이선스 수, 등록 컴퓨터, 플러그인별 다운로드
 node tools/admin.mjs find 고객@이메일        # 키를 잃어버린 고객 찾기
 node tools/admin.mjs reissue LUMA-....     # 새 키 발급 (이전 키는 해제)
-node tools/admin.mjs requires luma-color none   # 이 플러그인은 누구나 받게
+node tools/admin.mjs requires luma-color free   # 이 플러그인은 누구나 받게 (Free)
 ```
 
 순서: 매니저 0.2.0 배포 → `node tools/release.mjs move-to-r2` (기존 플러그인을 R2 로 복사하고 카탈로그 서명·배포).

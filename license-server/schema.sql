@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS rate_events (
 CREATE INDEX IF NOT EXISTS rate_events_lookup ON rate_events(bucket, subject_mac, created_at);
 
 -- Plug-in packages kept in the R2 bucket (binding PACKAGES).
---   requires: 'none' (anyone), 'license' (any registered computer), 'pro' (paid key)
+--   requires: 'free' (anyone), 'license' (any registered computer), 'pro' (paid key)
 CREATE TABLE IF NOT EXISTS packages (
   object_key  TEXT PRIMARY KEY,
   plugin_id   TEXT NOT NULL,

@@ -9,7 +9,7 @@
 //   node tools/admin.mjs reissue <KEY>               lost key: new key, the old one stops working
 //   node tools/admin.mjs revoke <KEY>                turn a key off (refund, abuse)
 //   node tools/admin.mjs release <KEY> <ACTIVATION>  free one computer slot
-//   node tools/admin.mjs requires <PLUGIN> <none|license|pro>
+//   node tools/admin.mjs requires <PLUGIN> <free|license|pro>
 //                                                    who may download a plug-in
 //   node tools/admin.mjs put <PLUGIN> <mac|win> <VERSION> <ZIP> [--requires license]
 //                                                    upload a package to R2 and register it

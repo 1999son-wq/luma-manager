@@ -430,7 +430,7 @@ test('packages: only registered computers download, and every download is counte
 
 test('packages: free, license and paid levels; a token from another server is refused', async () => {
   const srv = await server();
-  const free = await withPackage(srv, { pluginId: 'luma-free', file: 'free.zip', requires: 'none' });
+  const free = await withPackage(srv, { pluginId: 'luma-free', file: 'free.zip', requires: 'free' });
   const paid = await withPackage(srv, { pluginId: 'luma-pro', file: 'pro.zip', requires: 'license' });
   assert.equal((await download(srv, free.objectKey)).status, 200);
   const { key } = (await srv.call('POST', '/v1/licenses/test', {})).body;
@@ -440,6 +440,10 @@ test('packages: free, license and paid levels; a token from another server is re
   // Make luma-pro paid: a test key no longer gets it.
   assert.deepEqual((await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'pro' })).body, { pluginId: 'luma-pro', requires: 'pro', packages: 1 });
   assert.equal((await download(srv, paid.objectKey, { token })).json().error.code, 'PLAN_REQUIRED');
+  // The old name for free still works and is stored as free.
+  assert.equal((await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'none' })).body.requires, 'free');
+  assert.equal((await download(srv, paid.objectKey)).status, 200);
+  await srv.admin('POST', '/v1/admin/requires', { pluginId: 'luma-pro', requires: 'pro' });
 
   const other = await server();
   const foreign = (await other.call('POST', '/v1/activate', { key: (await other.call('POST', '/v1/licenses/test', {})).body.key, ...device(1) })).body.token;

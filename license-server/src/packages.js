@@ -29,7 +29,7 @@ export async function servePackage(db, env, request, objectKey) {
   const pkg = await db.prepare('SELECT * FROM packages WHERE object_key = ?').bind(objectKey).first();
   if (!pkg) throw new LicenseError('NOT_FOUND', 'Not found', 404);
   const license = await caller(db, env, request);
-  if (pkg.requires !== 'none' && !license) throw new LicenseError('LICENSE_REQUIRED', 'Register this computer with a license key', 401);
+  if (pkg.requires !== 'free' && pkg.requires !== 'none' && !license) throw new LicenseError('LICENSE_REQUIRED', 'Register this computer with a license key', 401);
   if (pkg.requires === 'pro' && license.plan !== 'pro') throw new LicenseError('PLAN_REQUIRED', 'This plug-in needs a paid license', 403);
   if (license) {
     const row = await db.prepare('SELECT COUNT(*) AS n FROM downloads WHERE license_id = ? AND created_at >= ?').bind(license.id, now(env) - 3600).first();
