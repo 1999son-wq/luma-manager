@@ -24,6 +24,12 @@
 //       it (serial +1). Release LUMA Manager 0.2.0 first: older managers
 //       show "update LUMA Manager" for plug-ins served from R2.
 //
+//   node tools/release.mjs repair-previous
+//       Give every "previous" build back the components it had while it was
+//       current (from luma-releases' history of catalog.json), and ship the
+//       catalog (serial +1). Releases with --components before this fix gave
+//       the build they replaced the new list, so rolling back failed.
+//
 // Every step stops on the first problem, and the parts that reach customers
 // wait for a "y": uploading, then merging. In between it signs the catalog,
 // which asks for the signing key passphrase in this terminal.
@@ -237,6 +243,9 @@ async function releasePlugin(opts) {
   if (!entry) die(`${id} 가 카탈로그에 없습니다. 새 플러그인은 처음 한 번 catalog.mjs add --template 으로 항목을 만드세요.`);
   const name = typeof entry.name === 'string' ? entry.name : id;
   if (opts['min-manager'] !== undefined && !isValid(opts['min-manager'])) die(`--min-manager 버전 형식이 잘못됐습니다: ${opts['min-manager']}`);
+  // What each platform's current build installs: once it moves into "previous"
+  // it must keep that list, not the new release's (see restorePrevious).
+  const replaced = Object.fromEntries(Object.entries(entry.platforms || {}).map(([platform, build]) => [platform, { version: build.version, components: build.components && structuredClone(build.components) }]));
   if (opts.components) {
     // The released platforms get the new component list before their packages are checked against it.
     // The file holds one list for every platform, or {"mac": [...], "win": [...]} when they differ.
@@ -275,6 +284,7 @@ async function releasePlugin(opts) {
   const updated = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
   updated.serial = before + 1;
   const updatedEntry = [...updated.plugins, ...(updated.apps || [])].find((p) => p.id === id);
+  restorePrevious(updatedEntry, replaced);
   if (opts['min-manager'] && (!updatedEntry.minManagerVersion || compare(updatedEntry.minManagerVersion, opts['min-manager']) < 0)) {
     updatedEntry.minManagerVersion = opts['min-manager'];
   }
@@ -394,6 +404,66 @@ async function releaseManager(opts) {
   }
 }
 
+// catalog.mjs add moves the build it replaces into "previous" as it is in
+// catalog.json, which by then already carries the new --components list.
+// Put back the list that build really installs.
+function restorePrevious(entry, replaced) {
+  for (const [platform, old] of Object.entries(replaced)) {
+    const moved = entry.platforms && entry.platforms[platform] && (entry.platforms[platform].previous || [])[0];
+    if (!moved || moved.version !== old.version) continue;
+    if (old.components) moved.components = old.components;
+    else delete moved.components;
+  }
+}
+
+// Each previous build gets back the components it had while it was current,
+// as luma-releases' history of catalog.json records them.
+async function repairPrevious(opts) {
+  const branch = `release/repair-previous-${Date.now()}`;
+  const dir = prepareReleases(opts, branch);
+  const catalogFile = path.join(dir, 'catalog.json');
+  const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
+  step('catalog.json 기록에서 버전별 구성 요소 찾기');
+  const known = new Map();
+  const commits = git(dir, ['log', '--reverse', '--format=%H', 'origin/main', '--', 'catalog.json']).out.split('\n').filter(Boolean);
+  for (const commit of commits) {
+    let old;
+    try { old = JSON.parse(git(dir, ['show', `${commit}:catalog.json`], { allowFail: true }).out); } catch { continue; }
+    for (const item of [...(old.plugins || []), ...(old.apps || [])]) {
+      for (const [platform, build] of Object.entries(item.platforms || {})) {
+        if (build && build.version) known.set(`${item.id}|${platform}|${build.version}`, build.components);
+      }
+    }
+  }
+  const fixes = [];
+  for (const item of [...catalog.plugins, ...(catalog.apps || [])]) {
+    for (const [platform, build] of Object.entries(item.platforms || {})) {
+      for (const old of build.previous || []) {
+        const key = `${item.id}|${platform}|${old.version}`;
+        if (!known.has(key)) continue;
+        const wanted = known.get(key);
+        if (JSON.stringify(old.components) === JSON.stringify(wanted)) continue;
+        fixes.push(`  ${item.id} ${platform} ${old.version}: ${(old.components || []).map((c) => c.type).join(', ') || '(없음)'} -> ${(wanted || []).map((c) => c.type).join(', ') || '(없음)'}`);
+        if (wanted) old.components = wanted;
+        else delete old.components;
+      }
+    }
+  }
+  if (!fixes.length) { pending = null; git(dir, ['checkout', '--quiet', 'main'], { allowFail: true }); git(dir, ['branch', '--quiet', '-D', branch], { allowFail: true }); console.log('이전 버전의 구성 요소가 모두 맞습니다. 할 일이 없습니다.'); return; }
+  console.log('\n바로잡을 이전 버전:');
+  for (const line of fixes) console.log(line);
+  catalog.serial = (catalog.serial || 0) + 1;
+  validateCatalog(catalog);
+  fs.writeFileSync(catalogFile, `${JSON.stringify(catalog, null, 2)}\n`);
+  if (opts['dry-run']) { pending = null; console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${catalog.serial}). 되돌리려면: git -C "${dir}" checkout -f main`); return; }
+  if (!(await confirm(`위 ${fixes.length}개를 바로잡은 카탈로그(serial ${catalog.serial})를 서명해서 올릴까요? (영문 y)`))) die('취소했습니다.');
+  await signAndShip({
+    dir, branch,
+    title: `Catalog serial ${catalog.serial}: previous builds keep their own components`,
+    body: `Restores the components of ${fixes.length} previous build(s) from the catalog's history, so rolling back installs what that version contains. Published with tools/release.mjs repair-previous.`,
+  });
+}
+
 // Plug-ins still downloaded from GitHub Releases move to R2.
 async function moveToR2(opts) {
   const server = pkg.lumaManager.licenseUrl || die('package.json 에 lumaManager.licenseUrl 이 없습니다.');
@@ -453,7 +523,7 @@ async function moveToR2(opts) {
 
 const opts = args(process.argv.slice(2));
 assumeYes = opts.yes === true;
-const commands = { plugin: releasePlugin, manager: releaseManager, 'move-to-r2': moveToR2 };
+const commands = { plugin: releasePlugin, manager: releaseManager, 'move-to-r2': moveToR2, 'repair-previous': repairPrevious };
 const command = commands[opts._[0]];
-if (!command) die('사용법: node tools/release.mjs plugin|manager|move-to-r2 [옵션]  (파일 맨 위 설명 참고)');
+if (!command) die('사용법: node tools/release.mjs plugin|manager|move-to-r2|repair-previous [옵션]  (파일 맨 위 설명 참고)');
 await command(opts);
