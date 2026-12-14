@@ -125,6 +125,12 @@ $NODE tools/release.mjs plugin --id mykit --version 0.4.0 \
   --notes-ko "변경 내용" --notes-en "What changed" --notes-ja "変更内容"
 ```
 
+교체되어 "이전 버전"으로 옮겨지는 빌드는 자기 구성 요소 목록을 그대로 가집니다(되돌리기 설치에 씀). 이 수정 전에 `--components`로 배포한 릴리스는 이전 버전에 새 목록이 들어갔습니다(LUMA Toolkit 0.3.0, serial 25). `repair-previous`가 luma-releases의 catalog.json 기록에서 각 이전 버전의 원래 목록을 찾아 바로잡고 카탈로그를 올립니다(serial +1). `--dry-run`으로 먼저 바뀔 내용만 볼 수 있습니다.
+
+```bash
+$NODE tools/release.mjs repair-previous --dry-run
+```
+
 ### 전부 한 번에 (tools/release-all.sh)
 
 매니저와 서명된 패널이 든 플러그인 세 개를 순서대로 한 번에 배포합니다: LUMA Manager → LUMA Toolkit(`../mykit`) → LUMA Color(`../luma-color`) → LUMA Particles(`../luma-particles`). 네 저장소가 이 폴더 옆에 있어야 합니다(`--base`로 바꿀 수 있음).
