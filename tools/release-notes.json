@@ -7,6 +7,11 @@
     }
   },
   "mykit": {
+    "0.4.1": {
+      "ko": "Resizer 1.7.0: 임의 배율·픽셀 목표 및 비율 리프레임, Fit/Fill, 앵커·오프셋·안전 가이드를 Toolkit 패널에서 사용합니다.",
+      "en": "Resizer 1.7.0 in Toolkit: arbitrary scale and pixel targets, aspect-ratio reframing, Fit/Fill, anchors, offsets and safe guides.",
+      "ja": "Toolkit に Resizer 1.7.0 を追加。任意倍率・ピクセル目標、縦横比リフレーム、Fit/Fill、アンカー・オフセット・安全ガイドに対応。"
+    },
     "0.4.0": {
       "ko": "LUMA Toolkit이 새 패널로 바뀌었습니다. 크기를 바꾸거나 타임라인 옆에 붙여 쓸 수 있고, 레이아웃 탭에 Resizer가 들어갔으며 그래프가 좋아졌습니다. 서명된 패널이라 디버그 모드가 필요 없습니다.",
       "en": "LUMA Toolkit is a new panel: resize it or dock it beside the timeline, Resizer in the Layout tab, and an improved graph. It is signed, so PlayerDebugMode is not needed.",
