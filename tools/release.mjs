@@ -14,6 +14,8 @@
 //       only to registered computers (license-server/tools/admin.mjs put).
 //
 //   node tools/release.mjs manager --version X.Y.Z [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
+//       Without --notes-*, the notes come from tools/release-notes.json
+//       ("manager" -> version); it stops before uploading if there are none.
 //       Publish LUMA Manager X.Y.Z. Takes the installers from the GitHub Actions
 //       build of that version; if the Mac build is missing (no runner), offers
 //       to build it on this Mac instead.
@@ -121,6 +123,18 @@ async function confirm(question) {
   rl.close();
   // In Korean input mode the y key types ㅛ (and "yes" types ㅛㄷㄴ).
   return ['y', 'yes', 'ㅛ', 'ㅛㄷㄴ'].includes(answer);
+}
+
+// Notes passed on the command line win; otherwise they come from
+// tools/release-notes.json (key "manager" or the plug-in id, then the version).
+// Stops before anything is uploaded when neither has notes for this version.
+function fillNotes(opts, key, version) {
+  if (['ko', 'en', 'ja'].some((l) => opts[`notes-${l}`])) return;
+  let notes;
+  try { notes = JSON.parse(fs.readFileSync(path.join(repoRoot, 'tools', 'release-notes.json'), 'utf8'))[key]?.[version]; } catch { notes = undefined; }
+  if (!notes) die(`${key} ${version} 릴리스 노트가 없습니다. tools/release-notes.json 에 적거나 --notes-ko/en/ja 로 넘겨 주세요.`);
+  for (const l of ['ko', 'en', 'ja']) if (notes[l]) opts[`notes-${l}`] = notes[l];
+  console.log(`릴리스 노트: tools/release-notes.json 의 ${key} ${version}`);
 }
 
 function notesArgs(opts) {
@@ -376,6 +390,7 @@ function checkMacApp(zip, version, work) {
 async function releaseManager(opts) {
   const version = opts.version || die('--version 이 필요합니다');
   if (!isValid(version)) die(`버전 형식이 잘못됐습니다: ${version}`);
+  fillNotes(opts, 'manager', version);
   const tag = `manager-v${version}`;
   const branch = `release/${tag}`;
   const dir = prepareReleases(opts, branch);
