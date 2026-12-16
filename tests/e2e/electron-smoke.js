@@ -88,7 +88,7 @@ async function main() {
   const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
 
   const card = (name) => page.locator('.card', { has: page.locator('h3', { hasText: name }) });
-  assert.equal(await card('LUMA Color').locator('.badge').textContent(), '수동 설치됨');
+  assert.equal(await card('LUMA Color').locator('.badge').textContent(), '기존 설치 파일 발견');
   assert.equal(await card('LUMA Text Fill').locator('.badge').textContent(), '설치 안 됨');
   assert.equal(await card('Windows only sample').locator('.badge').textContent(), '이 OS 미지원');
   assert.equal(await page.locator('.chip').count(), 3);
