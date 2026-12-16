@@ -234,3 +234,137 @@ window.LUMA_STRINGS = {
     },
   },
 };
+
+// Manager 0.2.3 diagnostics and discovered installations.
+const MANAGER_023 = {
+  "ko": {
+    "diagnostics": "진단 정보 복사",
+    "manualGuide": "수동 설치 안내",
+    "permissionUnsupported": "현재 Manager가 이 After Effects 폴더의 권한 구성을 지원하지 않아 설치를 중단했습니다. 플러그인 폴더의 권한을 임의로 바꾸지 마세요.",
+    "refusedGeneric": "안전 검사로 관리자 설치를 중단했습니다. 아래 사유를 확인하고 진단 정보를 지원팀에 보내 주세요.",
+    "signatureFailed": "새 목록의 서명을 확인하지 못했습니다.",
+    "offlineList": "서버에 연결하지 못했습니다.",
+    "cachedList": "마지막으로 검증한 목록을 표시합니다. 최신 출시가 아직 보이지 않을 수 있습니다.",
+    "verifiedList": "마지막 검증: {time} · 목록 serial {serial}",
+    "nextCheck": "다음 확인 예정: {time}",
+    "retryCatalog": "다시 확인",
+    "unknownVersion": "버전 확인 안 됨",
+    "foundFiles": "기존 설치 파일 발견",
+    "externalExplanation": "이 Manager의 설치 기록이 없습니다. 발견 위치와 버전을 확인한 뒤 관리 대상으로 전환하세요.",
+    "componentDetails": "구성요소별 버전·발견 위치",
+    "duplicateWarning": "중복 후보가 있습니다. 다른 위치의 사본은 자동 삭제하지 않습니다.",
+    "replacementTitle": "{name} 설치(교체) 확인",
+    "replacementBody": "아래 대상에 설치하거나 기존 파일을 교체합니다. 미확인 사본은 그대로 남으며 중복 로드를 일으킬 수 있습니다.",
+    "replacementTargets": "설치·교체 대상",
+    "unmanagedCopies": "다른 위치의 사본 (자동 삭제 안 함)",
+    "noKnownTargets": "대상 경로를 확인하지 못했습니다. 설치 위치를 먼저 확인하세요.",
+    "manualBody": "AE를 종료하고 공식 배포 패키지와 해시를 확인하세요. 기존 파일과 중복 위치를 확인하고 복구할 사본을 백업한 뒤 제품별 설치 안내를 따르세요. 이 화면은 설치나 권한 변경을 실행하지 않습니다.",
+    "detailsLabel": "상세",
+    "reasonLabel": "사유",
+    "timeUnknown": "확인 기록 없음"
+  },
+  "en": {
+    "diagnostics": "Copy diagnostics",
+    "manualGuide": "Manual installation guide",
+    "permissionUnsupported": "Installation stopped because this Manager does not support the permissions of this After Effects folder. Do not change plug-in folder permissions yourself.",
+    "refusedGeneric": "A safety check stopped the administrator install. Review the reason below and send diagnostics to support.",
+    "signatureFailed": "Could not verify the signature of the new catalog.",
+    "offlineList": "Could not reach the server.",
+    "cachedList": "Showing the last verified catalog. Recent releases may be missing.",
+    "verifiedList": "Last verified: {time} · catalog serial {serial}",
+    "nextCheck": "Next check scheduled: {time}",
+    "retryCatalog": "Check again",
+    "unknownVersion": "Version not identified",
+    "foundFiles": "Existing installation files found",
+    "externalExplanation": "This Manager has no installation record. Check the discovered locations and versions before taking over.",
+    "componentDetails": "Component versions and discovered locations",
+    "duplicateWarning": "Possible duplicate copies found. Copies in other locations are not deleted automatically.",
+    "replacementTitle": "Confirm installation / replacement: {name}",
+    "replacementBody": "Installs into or replaces files at the targets below. Unidentified copies remain and may cause duplicate loading.",
+    "replacementTargets": "Installation / replacement targets",
+    "unmanagedCopies": "Copies elsewhere (not deleted automatically)",
+    "noKnownTargets": "Target paths could not be identified. Check the installation location first.",
+    "manualBody": "Quit AE and verify the official package and hash. Check existing files and duplicate locations, back up copies you may need to restore, then follow the product installation instructions. This screen does not install files or change permissions.",
+    "detailsLabel": "Details",
+    "reasonLabel": "Reason",
+    "timeUnknown": "No verification record"
+  },
+  "ja": {
+    "diagnostics": "診断情報をコピー",
+    "manualGuide": "手動インストール案内",
+    "permissionUnsupported": "この Manager は After Effects フォルダーの権限構成に対応していないため、インストールを中止しました。プラグインフォルダーの権限を手動で変更しないでください。",
+    "refusedGeneric": "安全チェックにより管理者インストールを中止しました。以下の理由を確認し、診断情報をサポートに送ってください。",
+    "signatureFailed": "新しい一覧の署名を確認できませんでした。",
+    "offlineList": "サーバーに接続できませんでした。",
+    "cachedList": "最後に検証した一覧を表示しています。最新リリースが表示されない場合があります。",
+    "verifiedList": "最終検証: {time} · 一覧 serial {serial}",
+    "nextCheck": "次回確認予定: {time}",
+    "retryCatalog": "再確認",
+    "unknownVersion": "バージョン未確認",
+    "foundFiles": "既存のインストールファイルを検出",
+    "externalExplanation": "この Manager のインストール記録がありません。検出場所とバージョンを確認してから管理対象にしてください。",
+    "componentDetails": "構成要素のバージョン・検出場所",
+    "duplicateWarning": "重複の候補があります。他の場所のコピーは自動削除しません。",
+    "replacementTitle": "{name} のインストール・置換を確認",
+    "replacementBody": "以下の場所にインストールまたは既存ファイルを置換します。未確認のコピーは残り、重複読み込みの原因になる場合があります。",
+    "replacementTargets": "インストール・置換先",
+    "unmanagedCopies": "他の場所のコピー (自動削除なし)",
+    "noKnownTargets": "対象パスを確認できません。先にインストール場所を確認してください。",
+    "manualBody": "AE を終了し、公式パッケージとハッシュを確認してください。既存ファイルと重複場所を確認し、復元用コピーをバックアップしてから製品別の手順に従ってください。この画面はインストールや権限変更を実行しません。",
+    "detailsLabel": "詳細",
+    "reasonLabel": "理由",
+    "timeUnknown": "検証記録なし"
+  }
+};
+Object.keys(MANAGER_023).forEach(lang => {
+  Object.assign(window.LUMA_STRINGS[lang], MANAGER_023[lang]);
+  window.LUMA_STRINGS[lang].status.external = MANAGER_023[lang].foundFiles;
+  window.LUMA_STRINGS[lang].externalNote = MANAGER_023[lang].externalExplanation;
+  window.LUMA_STRINGS[lang].errors.PRIVILEGED_REFUSED = MANAGER_023[lang].refusedGeneric;
+});
+
+const MANAGER_FOLDER_TEXT = {
+  "ko": {
+    "unsafeFolder": "After Effects 폴더를 안전하게 확인하지 못해 설치를 중단했습니다. 상세 경로와 사유를 확인해 주세요.",
+    "cancelRetry": "자동 재확인 취소",
+    "folderReasons": {
+      "not-root-owned": "소유자 확인 필요",
+      "group-writable": "지원하지 않는 그룹 쓰기 권한",
+      "other-writable": "모든 사용자에게 쓰기 허용",
+      "acl-writable": "추가 쓰기 권한(ACL)",
+      "linked": "링크로 연결된 경로",
+      "missing": "폴더 없음",
+      "changed": "검사 이후 경로 변경",
+      "not-after-effects": "After Effects 앱 확인 실패"
+    }
+  },
+  "en": {
+    "unsafeFolder": "Installation stopped because the After Effects folder could not be verified safely. Review the path and reason below.",
+    "cancelRetry": "Cancel automatic checks",
+    "folderReasons": {
+      "not-root-owned": "Owner requires review",
+      "group-writable": "Unsupported group write permission",
+      "other-writable": "Writable by everyone",
+      "acl-writable": "Additional write access (ACL)",
+      "linked": "Linked path",
+      "missing": "Folder missing",
+      "changed": "Path changed after verification",
+      "not-after-effects": "After Effects app could not be verified"
+    }
+  },
+  "ja": {
+    "unsafeFolder": "After Effects フォルダーの安全性を確認できず、インストールを中止しました。以下のパスと理由を確認してください。",
+    "cancelRetry": "自動再確認をキャンセル",
+    "folderReasons": {
+      "not-root-owned": "所有者の確認が必要",
+      "group-writable": "非対応のグループ書き込み権限",
+      "other-writable": "全ユーザーに書き込み許可",
+      "acl-writable": "追加の書き込み権限 (ACL)",
+      "linked": "リンクされたパス",
+      "missing": "フォルダーなし",
+      "changed": "検証後にパスが変更",
+      "not-after-effects": "After Effects アプリを確認できない"
+    }
+  }
+};
+Object.keys(MANAGER_FOLDER_TEXT).forEach(lang => Object.assign(window.LUMA_STRINGS[lang], MANAGER_FOLDER_TEXT[lang]));

@@ -1,12 +1,12 @@
 :root {
-  --bg: #17181b;
-  --panel: #1f2125;
-  --panel-2: #26282d;
+  --bg: #171717;
+  --panel: #232323;
+  --panel-2: #2C2C2C;
   --line: #33363c;
   --text: #e8e9ec;
-  --muted: #9a9ea8;
-  --accent: #7c8cff;
-  --accent-text: #0f1020;
+  --muted: #AAAAAA;
+  --accent: #75BDFF;
+  --accent-text: #FFFFFF;
   --ok: #4fc38a;
   --warn: #e8b04a;
   --error: #ef6b6b;
@@ -164,3 +164,26 @@ dialog p { color: #c5c8cf; line-height: 1.55; margin: 10px 0 18px; }
 .agree { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; cursor: pointer; }
 .gate-box .gate-hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; text-align: left; }
 .gate-box { width: min(520px, 100%); }
+
+/* Diagnostic states remain in the page and wrap on narrow windows. */
+button.primary { background: #24679E; border-color: #24679E; }
+.banner.info { background: #23313e; border-color: #456682; }
+.chip.on { background: #315373; }
+.banner { align-items: flex-start; flex-wrap: wrap; overflow-wrap: anywhere; }
+.banner-content { flex: 1 1 240px; min-width: 0; display: grid; gap: 8px; }
+.banner-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.file-details { margin-top: 6px; }
+.file-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.file-list li { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow-wrap: anywhere; }
+.file-list code { display: block; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; margin-top: 4px; }
+.duplicate-warning { color: var(--warn); font-size: 12px; line-height: 1.5; }
+#confirm-body { white-space: pre-line; overflow-wrap: anywhere; max-height: 60vh; overflow-y: auto; }
+.versions, .card-actions, .dialog-actions { flex-wrap: wrap; }
+dialog { max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow-y: auto; }
+@media (max-width: 560px) {
+  main { padding: 12px; }
+  .topbar, html[data-platform] .topbar { height: auto; min-height: 60px; padding: 12px; flex-wrap: wrap; }
+  .actions { flex-wrap: wrap; }
+  .card { padding: 12px; }
+  .versions-list { min-width: 0; }
+}
