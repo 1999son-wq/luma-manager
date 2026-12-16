@@ -350,7 +350,9 @@ function buildMacLocally(sha, version, dir) {
   step(`Mac 빌드 (${sha.slice(0, 7)})`);
   git(path.dirname(dir), ['clone', '--quiet', `https://github.com/${MANAGER_REPO}.git`, dir]);
   git(dir, ['checkout', '--quiet', sha]);
-  const env = { PATH: `${path.dirname(node)}:${process.env.PATH}`, CSC_IDENTITY_AUTO_DISCOVERY: 'false', CSC_LINK: '', CSC_KEY_PASSWORD: '' };
+  // CSC_LINK must be unset, not empty: electron-builder resolves an empty CSC_LINK to the
+  // working folder and stops with "<folder> not a file". spawnSync drops undefined values.
+  const env = { PATH: `${path.dirname(node)}:${process.env.PATH}`, CSC_IDENTITY_AUTO_DISCOVERY: 'false', CSC_LINK: undefined, CSC_KEY_PASSWORD: undefined };
   run(npm, ['ci', '--no-audit', '--no-fund'], { cwd: dir, env });
   // Unsigned release: ad-hoc signature, as in the GitHub workflow.
   run(npm, ['run', 'dist:mac', '--', '-c.mac.identity=-', '-c.mac.hardenedRuntime=false'], { cwd: dir, env, inherit: true });
