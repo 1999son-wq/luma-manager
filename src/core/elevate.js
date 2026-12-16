@@ -57,8 +57,14 @@ async function runElevated(host, request, { execPath, helperPath, appArgs = [], 
     const result = await readResult(host, nonce);
     if (!result) throw elevationError('ELEVATION_FAILED', `Administrator step did not run. ${(launched.stderr || '').trim()}`.trim());
     if (!result.ok) {
-      const error = elevationError(result.code === 'REFUSED' || result.code === 'UNSAFE_PATH' ? 'PRIVILEGED_REFUSED' : 'PRIVILEGED_FAILED', result.message);
+      const passThrough = result.code === 'AE_FOLDER_PERMISSIONS' || result.code === 'AE_FOLDER_UNSAFE';
+      const code = passThrough ? result.code : result.code === 'REFUSED' || result.code === 'UNSAFE_PATH' ? 'PRIVILEGED_REFUSED' : 'PRIVILEGED_FAILED';
+      const error = elevationError(code, result.message);
       error.rollbackProblems = result.rollbackProblems;
+      if (passThrough) {
+        error.reason = typeof result.reason === 'string' ? result.reason : null;
+        error.folders = Array.isArray(result.folders) ? result.folders : [];
+      }
       throw error;
     }
     return result;

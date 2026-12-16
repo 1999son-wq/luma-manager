@@ -21,7 +21,10 @@ function run(file, args, options = {}) {
   });
 }
 
-function createHost({ platform = process.platform, home = os.homedir(), env = process.env, root = '', exec = run } = {}) {
+// `ownership` / `acl` (tests only, ignored unless `root` is set): describe
+// owner, group, mode and access lists of fake system folders, so the
+// elevated side's ownership checks run in tests too (see safefs.js).
+function createHost({ platform = process.platform, home = os.homedir(), env = process.env, root = '', exec = run, ownership = null, acl = null } = {}) {
   const key = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : null;
   const P = platform === 'win32' && process.platform === 'win32' ? path.win32 : path.posix;
   const sys = (...parts) => (root ? P.join(root, ...parts) : P.join(...parts));
@@ -272,6 +275,8 @@ function createHost({ platform = process.platform, home = os.homedir(), env = pr
 
   return {
     platform, key, path: P, paths, root, exec,
+    safetyStat: root && ownership ? ownership : undefined,
+    safetyAcl: root && acl ? acl : undefined,
     findAfterEffects, inspectAfterEffectsFolder, findScriptPanelDirs, isAfterEffectsRunning, isAppRunning, createShortcut,
     copyTree, extractZip, getCepDebugMode, setCepDebugMode, findUnsignedCepExtensions, canWrite,
   };
@@ -292,8 +297,8 @@ function parseRegistryValues(stdout, name) {
   return String(stdout).split(/\r?\n/).map((line) => pattern.exec(line)).filter(Boolean).map((match) => match[1]);
 }
 
-async function createTrustedHost({ platform = process.platform, exec = run, root = '', home } = {}) {
-  if (platform !== 'win32' || root) return createHost({ platform, exec, root, env: {}, home: home || os.homedir() });
+async function createTrustedHost({ platform = process.platform, exec = run, root = '', home, ownership = null, acl = null } = {}) {
+  if (platform !== 'win32' || root) return createHost({ platform, exec, root, env: {}, home: home || os.homedir(), ownership, acl });
   const programFiles = await readRegistry(exec, 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion', 'ProgramFilesDir');
   const systemRoot = await readRegistry(exec, 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', 'SystemRoot');
   const programDataRaw = await readRegistry(exec, 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList', 'ProgramData');

@@ -23,6 +23,13 @@ contextBridge.exposeInMainWorld('luma', {
   copyText: (text) => ipcRenderer.invoke('luma:copy', { text }),
   open: (url) => ipcRenderer.invoke('luma:open', { url }),
   copyReport: (locale) => ipcRenderer.invoke('luma:report', { locale }),
+  cancelCatalogRetry: () => ipcRenderer.invoke('luma:cancel-catalog-retry'),
+  // A background catalog check changed what status() returns.
+  onStatusChanged: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('luma:status-changed', listener);
+    return () => ipcRenderer.removeListener('luma:status-changed', listener);
+  },
   onProgress: (callback) => {
     const listener = (_event, progress) => callback(progress);
     ipcRenderer.on('luma:progress', listener);

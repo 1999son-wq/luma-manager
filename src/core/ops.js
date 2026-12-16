@@ -5,6 +5,10 @@
 //   { kind: 'install', source, dest, backupDir, stageDir? }  replace dest with a copy of source
 //   { kind: 'remove',  dest, backupDir }          move dest into backupDir
 //
+// An op may carry `verify` (async, throws to stop): the elevated helper uses
+// it to re-check the destination folder right before the change and again
+// right before the final rename.
+//
 // An existing dest is never deleted: it is moved into backupDir. New files are
 // staged outside Adobe's scan folders first, so a failed copy cannot leave a
 // half-written plug-in that AE would try to load.
@@ -28,6 +32,7 @@ async function move(host, from, to) {
 async function applyOne(host, op) {
   const P = host.path;
   const entry = { op, backup: null, created: false };
+  if (op.verify) await op.verify();
   if (op.kind === 'install') {
     const parent = P.dirname(op.dest);
     await fsp.mkdir(parent, { recursive: true });
@@ -37,6 +42,7 @@ async function applyOne(host, op) {
     const stage = await fsp.mkdtemp(P.join(op.stageDir || P.dirname(parent), '.luma-stage-'));
     try {
       await host.copyTree(op.source, P.join(stage, 'payload'));
+      if (op.verify) await op.verify();
       if (await exists(op.dest)) {
         await fsp.mkdir(op.backupDir, { recursive: true });
         entry.backup = P.join(op.backupDir, P.basename(op.dest));

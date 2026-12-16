@@ -52,7 +52,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { verifySignature, validateCatalog } = require('../src/core/catalog.js');
+const { verifySignature, validateCatalog, readCatalogBundle } = require('../src/core/catalog.js');
 const { isValid, compare } = require('../src/core/version.js');
 const pkg = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8'));
 // Managers older than this cannot send the license token R2 downloads need.
@@ -189,7 +189,8 @@ async function signAndShip({ dir, branch, title, body }) {
   catalogTool(['verify', '--catalog', catalogFile]);
 
   step('PR 만들기');
-  git(dir, ['add', 'catalog.json', 'catalog.json.sig']);
+  // catalog.bundle.json for 0.2.3+, the two files for 0.2.2 and older.
+  git(dir, ['add', 'catalog.json', 'catalog.json.sig', 'catalog.bundle.json']);
   git(dir, ['commit', '--quiet', '-m', title]);
   git(dir, ['push', '--quiet', '-u', 'origin', branch]);
   pending = null;
@@ -210,7 +211,9 @@ async function signAndShip({ dir, branch, title, body }) {
       const bytes = publishedFile('catalog.json');
       const signature = publishedFile('catalog.json.sig').toString('utf8');
       const live = JSON.parse(bytes.toString('utf8'));
-      if (live.serial === serial && verifySignature(bytes, signature)) {
+      const bundle = readCatalogBundle(publishedFile('catalog.bundle.json'));
+      const bundleOk = Buffer.compare(bundle.bytes, bytes) === 0 && verifySignature(bundle.bytes, bundle.signature);
+      if (live.serial === serial && verifySignature(bytes, signature) && bundleOk) {
         validateCatalog(live);
         console.log(`배포 완료: serial ${serial}, 서명 확인됨. 고객 매니저에는 5~10분 안에 보입니다 (GitHub 캐시).`);
         git(dir, ['checkout', '--quiet', 'main'], { allowFail: true });

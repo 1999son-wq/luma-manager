@@ -5,7 +5,7 @@ LUMA 플러그인(LUMA Color, LUMA Text Fill, MyKit …)을 한 곳에서 설치
 - 설치된 After Effects 버전을 찾아서 원하는 버전에만 설치합니다.
 - 업데이트가 나오면 표시합니다. 업데이트는 플러그인별로 하거나 한 번에 모두 할 수 있습니다.
 - 바꾸는 동안에만 기존 파일을 임시 보관했다가, 중간에 실패하면 이전 상태로 되돌립니다. 끝나면 임시 보관본은 지웁니다.
-- 매니저 없이 수동으로 설치된 버전도 인식합니다. 삭제된 파일은 "복구"할 수 있습니다.
+- 매니저 없이 수동으로 설치된 버전도 인식합니다(구성요소별 버전과 위치, 다른 폴더의 중복 사본 표시). 삭제된 파일은 "복구"할 수 있습니다.
 - UI는 한국어, English, 日本語를 지원합니다.
 
 ## 구조
@@ -235,6 +235,14 @@ main에 들어온 `package.json` 버전에 아직 `v<버전>` 태그가 없으�
 - macOS (Apple Developer Program, 연 99달러): `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
 - Windows: `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`. 무료로는 매니저를 오픈소스로 공개하고 SignPath Foundation에 신청하는 방법이 있습니다.
 
+## 변경 내역
+
+### 0.2.3
+- Mac: Adobe 기본 권한(`root:admin 775`)의 AE 폴더에 네이티브 플러그인을 설치할 수 있습니다. 0.2.2는 이 폴더를 거부해 "안전 검사에 걸려 관리자 단계가 실행되지 않았습니다"가 났습니다. 정책과 한계는 아래 "보안 설계" 참고.
+- AE 폴더를 거부하면 이유를 코드(`AE_FOLDER_PERMISSIONS`, `AE_FOLDER_UNSAFE`)와 함께 AE 이름·경로로 알려 줍니다.
+- 카탈로그를 `catalog.bundle.json` 한 파일로 받아 서명 불일치를 막고, 일시 문제면 화면을 막지 않고 배경에서 다시 확인합니다.
+- 구성요소별 버전과 위치를 보여 주고, `Plug-ins` 아래 다른 폴더의 같은 이름 플러그인을 "중복 사본"으로 알려 줍니다(지우지 않음). 네이티브 플러그인 버전은 카탈로그 `versionProbe.plistKey`가 있으면 `Info.plist`에서 읽습니다.
+
 ## 보안 설계
 
 공격자를 두 종류로 보고 막습니다.
@@ -253,7 +261,10 @@ main에 들어온 `package.json` 버전에 아직 `v<버전>` 태그가 없으�
   - ZIP은 관리자 전용 폴더로 복사한 뒤(링크면 거부) 크기와 해시를 다시 확인하고 그 자리에서 풉니다.
   - 복사할 파일과 설치 위치는 관리자 쪽이 카탈로그에서 직접 정합니다. 설치 위치는 관리자 쪽이 찾은 AE `Plug-ins` 폴더 바로 아래만 허용합니다.
   - 삭제는 그 플러그인의 이펙트 이름에만 허용하고, 그 밖의 요청은 실행하지 않고 보고만 합니다.
-- AE 폴더 확인 (macOS): 실제 경로(링크 없음)여야 하고, root 소유에 다른 사용자가 쓸 수 없어야 하며, 앱의 번들 ID가 `com.adobe.AfterEffects`여야 합니다.
+- AE 폴더 확인 (macOS): 실제 경로(링크 없음)여야 하고, root 소유에 다른 사용자가 쓸 수 없어야 하며(권한 비트와 ACL 모두), 앱의 번들 ID가 `com.adobe.AfterEffects`여야 합니다.
+  - **0.2.3 정책 변경: admin 그룹을 신뢰합니다.** Adobe 설치 프로그램은 AE 최상위 폴더(`/Applications/Adobe After Effects 20xx`)를 `root:admin 775`로 둡니다. 0.2.2는 이것을 "다른 사용자가 쓸 수 있음"으로 거부해서 Mac에서 네이티브 플러그인을 설치할 수 없었습니다. 0.2.3부터 **AE 최상위 폴더에 한해** 소유자가 root이고 그룹이 admin(gid 80)이면 그룹 쓰기를 허용합니다. 모든 사용자 쓰기(other)는 계속 거부하고, `Plug-ins` 폴더와 매니저의 시스템 폴더(백업·작업·결과)는 예전처럼 그룹 쓰기도 거부합니다.
+  - 의미: admin 그룹 사용자는 원래 AE 최상위 폴더 안의 모든 것(AE 앱 자체 포함)을 바꿀 수 있으므로, 이 검사로 막던 것이 따로 없었습니다. 다만 admin 권한으로 도는 프로그램이 검사와 복사 사이에 `Plug-ins` 폴더를 바꿔치기할 수 있는 시간이 생깁니다. 그래서 관리자 쪽은 파일을 바꾸기 직전과 마지막 이름 바꾸기 직전에 AE 폴더와 `Plug-ins`의 실제 경로·장치·inode가 검사 때와 같은지 다시 확인합니다. **이것은 그 틈을 줄일 뿐 없애지는 않습니다.** 바꿔치기돼도 써지는 것은 해시가 맞는 우리 패키지뿐입니다.
+  - 거부할 때는 이유를 코드로 돌려줍니다: `AE_FOLDER_PERMISSIONS`(not-root-owned, group-writable, other-writable, acl-writable) 또는 `AE_FOLDER_UNSAFE`(linked, missing, changed, not-after-effects). 화면과 오류 정보에 AE 이름·경로·이유가 나옵니다.
 - 결과 파일은 요청 파일 옆이 아니라 관리자 쪽이 잠근 `LUMA Manager/Results/`에 씁니다. 결과 파일 이름은 매번 새로 만드는 난수입니다. 백업과 작업 폴더도 같은 곳에 둡니다.
   - Windows에서는 `%ProgramData%\LUMA Manager`의 권한을 Administrators·SYSTEM 전체, Users 읽기로 다시 설정합니다.
   - 정션이 있으면 거부합니다.
@@ -263,6 +274,12 @@ main에 들어온 `package.json` 버전에 아직 `v<버전>` 태그가 없으�
   - Electron 퓨즈로 `NODE_OPTIONS`와 `--inspect`를 끕니다.
 - Windows 설치는 `C:\Program Files`에 하는 관리자 설치(perMachine)입니다. 관리자로 실행되는 앱 파일을 일반 사용자가 바꿀 수 없게 하려는 것입니다.
 
+**카탈로그 받기 (0.2.3)**
+- `catalog.bundle.json` 한 파일에 카탈로그 원본 바이트(base64)와 서명을 함께 넣어 받습니다. 서명 대상과 검증 방식은 `catalog.json.sig`와 같습니다. raw.githubusercontent.com이 `catalog.json`과 `.sig`를 따로 최대 5분 캐시해서, 연달아 배포하면 서로 다른 세대가 섞여 서명 오류가 났던 문제를 막습니다.
+- 번들이 없거나 깨졌거나 서명이 틀리면 예전처럼 두 파일을 받습니다. 0.2.2 이하 고객을 위해 `catalog.json`·`catalog.json.sig`도 계속 게시합니다(`tools/catalog.mjs sign`이 세 파일을 같이 만듭니다).
+- 서명 불일치나 이전 serial(일시 문제)이면 검증된 캐시를 바로 보여 주고, 화면을 막지 않고 30초·1분·2분·4분 뒤 다시 확인합니다(취소 가능). 결과는 `status.catalogStatus`(serial, 마지막 검증 시각, 다음 확인 시각)로 화면에 갑니다.
+- `release.mjs`는 직전 카탈로그 배포가 10분 안이면 경고합니다. 0.2.2 고객은 두 파일을 따로 받으므로, 카탈로그는 되도록 한 번에 묶어 올리세요.
+
 **남는 한계**
 - macOS의 `/Applications`는 admin 그룹이 쓸 수 있습니다. 관리자 계정을 쓰는 고객이라면 같은 사용자 권한의 악성 프로그램이 `LUMA Manager.app` 자체를 바꿔치기할 수 있습니다. Apple 서명과 공증, 그리고 이를 확인하는 별도 도우미(SMAppService)가 있어야 완전히 막을 수 있습니다. 서명 없이 배포하는 동안은 그대로 남는 문제입니다. 일반적인 macOS 앱 대부분도 같은 조건입니다.
 - 서명하지 않은 Windows 설치 파일과 Mac 앱은 처음 실행할 때 경고가 뜹니다(`luma-releases/INSTALL.md` 참고).
@@ -271,7 +288,7 @@ main에 들어온 `package.json` 버전에 아직 `v<버전>` 태그가 없으�
 
 설치나 업데이트가 실패하면 오류 알림에 "오류 정보 복사" 버튼이 나옵니다. 같은 버튼이 화면 아래에도 있습니다. 누르면 고객에게 받을 정보가 클립보드에 복사됩니다. 어디에도 자동으로 전송되지 않고, 고객이 메일이나 메시지에 붙여 넣어 보냅니다.
 
-- 복사되는 내용: 매니저·Electron·OS 버전, 카탈로그 serial, 찾은 After Effects와 플러그인 폴더, 플러그인별 상태와 버전, 마지막 오류, 최근 작업 기록 60줄
+- 복사되는 내용: 매니저·Electron·OS 버전, 카탈로그 serial과 확인 상태(마지막 검증 시각, 다음 확인), 찾은 After Effects와 플러그인 폴더, 플러그인별 상태와 구성요소별 버전·위치·중복 사본, 마지막 오류(AE 폴더 거부 이유 포함), 최근 작업 기록 60줄
 - 작업 기록은 `<앱 데이터>/Logs/manager.log`에 남습니다. 256KB를 넘으면 `manager.log.1`로 넘기고 새로 씁니다.
 - 경로에 들어 있는 사용자 이름은 `~` 또는 `<user>`로 바꿉니다.
 

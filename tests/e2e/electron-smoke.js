@@ -88,7 +88,7 @@ async function main() {
   const shot = async (name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
 
   const card = (name) => page.locator('.card', { has: page.locator('h3', { hasText: name }) });
-  assert.equal(await card('LUMA Color').locator('.badge').textContent(), '수동 설치됨');
+  assert.equal(await card('LUMA Color').locator('.badge').textContent(), '기존 설치 파일 발견');
   assert.equal(await card('LUMA Text Fill').locator('.badge').textContent(), '설치 안 됨');
   assert.equal(await card('Windows only sample').locator('.badge').textContent(), '이 OS 미지원');
   assert.equal(await page.locator('.chip').count(), 3);
@@ -97,7 +97,11 @@ async function main() {
   // Install only into AE 2025 and 2026.
   await page.locator('.chip', { hasText: '2024' }).locator('input').uncheck();
   await card('LUMA Color').getByRole('button', { name: '설치(교체)' }).click();
+  // Existing files: confirm the replacement first (lists the replace targets).
   await page.waitForSelector('dialog[open]');
+  await shot('2a-replace-confirm');
+  await page.locator('#confirm-ok').click();
+  await page.getByRole('button', { name: '허용하고 설치' }).waitFor();
   await shot('2-cep-consent');
   await page.getByRole('button', { name: '허용하고 설치' }).click();
   await page.waitForFunction(() => document.querySelector('.toast.success'));
@@ -111,7 +115,7 @@ async function main() {
   await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v14, '1.0.14', textFill, rm)));
   await page.getByRole('button', { name: '새로고침' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.badge')].some((b) => b.textContent === '업데이트 있음'));
-  await card('LUMA Color').locator('details summary').click();
+  await card('LUMA Color').locator('details:not(.file-details) summary').click();
   await shot('4-update-available');
   await card('LUMA Color').getByRole('button', { name: '업데이트' }).click();
   await card('LUMA Color').locator('.badge', { hasText: '최신 버전' }).waitFor();

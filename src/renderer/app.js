@@ -11,8 +11,11 @@
     progress: {},       // plug-in id -> { phase, received, total }
     working: null,      // plug-in id being changed
     openNotes: new Set(),
+    openFiles: new Set(),
+    errorDetails: false,
     cepConsent: false,
     selectedTargets: null,
+    installError: null,
   };
 
   const detectLanguage = () => {
@@ -52,7 +55,19 @@
     toast(response && response.result ? t().reportCopied : t().reportFailed, response && response.result ? 'success' : 'info');
   }
 
+  async function manualGuide() {
+    await confirmDialog({ title: t().manualGuide, body: t().manualBody, ok: t().license.close });
+  }
+
+  function diagnosticActions(withGuide = false) {
+    return el('div', { class: 'banner-actions' },
+      el('button', { type: 'button', class: 'link', onclick: copyReport }, t().diagnostics),
+      withGuide ? el('button', { type: 'button', class: 'link', onclick: manualGuide }, t().manualGuide) : null);
+  }
+
   function errorText(error) {
+    if (error.code === 'AE_FOLDER_PERMISSIONS') return t().permissionUnsupported;
+    if (error.code === 'AE_FOLDER_UNSAFE') return t().unsafeFolder;
     const errors = t().errors;
     let text = errors[error.code] || error.message;
     if (error.code === 'PRIVILEGED_FAILED' || error.code === 'ELEVATION_FAILED') text += ` (${error.message})`;
@@ -84,7 +99,21 @@
 
   // ---------- actions ----------
 
+  function replacementPaths(plugin, aeTargets) {
+    return (plugin.components || []).flatMap(c => (c.replaceTargets || []).filter(path =>
+      c.type !== 'ae-plugin' || !aeTargets || aeTargets.some(dir => { const normalized = path.replace(/\\/g, '/'); const parent = normalized.slice(0, normalized.lastIndexOf('/')); const target = dir.replace(/\\/g, '/'); return api.platform === 'win32' ? parent.toLowerCase() === target.toLowerCase() : parent === target; })));
+  }
+
   async function runInstall(plugin, aeTargets, version) {
+    if (plugin.status === 'external' || (plugin.duplicates || []).length) {
+      const targets = replacementPaths(plugin, aeTargets);
+      const copies = (plugin.duplicates || []).map(c => c.path);
+      const body = [t().replacementBody, t().replacementTargets,
+        targets.length ? targets.join('\n') : t().noKnownTargets,
+        copies.length ? t().unmanagedCopies + '\n' + copies.join('\n') : ''].filter(Boolean).join('\n\n');
+      if (!(await confirmDialog({ title: fill(t().replacementTitle, { name: local(plugin.name) }), body, ok: t().takeOver }))) return false;
+    }
+    ui.installError = null;
     ui.working = plugin.id;
     ui.progress[plugin.id] = { phase: 'download', received: 0, total: plugin.size };
     render();
@@ -106,7 +135,7 @@
     delete ui.progress[plugin.id];
     // Refresh first so the card already shows the new state when the toast appears.
     await load();
-    if (response && response.error) { if (!(await licenseNeeded(response.error))) toast(errorText(response.error), 'error'); }
+    if (response && response.error) { if (!(await licenseNeeded(response.error))) { ui.installError = response.error; renderBanners(); toast(errorText(response.error), 'error'); } }
     else if (response) toast(fill(plugin.isApp && !plugin.touchesAe ? t().doneInstallApp : t().doneInstall, { name: local(plugin.name), v: version || plugin.latestVersion }), 'success');
     return Boolean(response && !response.error);
   }
@@ -147,7 +176,7 @@
     ui.working = null;
     delete ui.progress[plugin.id];
     await load();
-    if (response.error) toast(errorText(response.error), 'error');
+    if (response.error) { ui.installError = response.error; renderBanners(); toast(errorText(response.error), 'error'); }
     else toast(fill(t().doneUninstall, { name: local(plugin.name) }), 'success');
   }
 
@@ -190,10 +219,35 @@
     const box = $('banners');
     box.replaceChildren();
     if (s.aeRunning) box.append(banner('warn', t().aeRunning));
-    if (s.catalogError) {
-      const { offline, cached } = s.catalogError;
-      const text = offline ? t().offline : cached ? t().catalogStale : `${t().catalogFailed} ${errorText(s.catalogError)}`;
-      box.append(banner(offline || cached ? 'warn' : 'error', text));
+    if (ui.installError) {
+      const error = ui.installError;
+      const folders = (error.folders || []).map(f => el('li', {},
+        el('strong', {}, f.name || 'After Effects'),
+        el('code', {}, f.path || f.pluginDir || f.folder || ''),
+        el('span', {}, t().reasonLabel + ': ' + (t().folderReasons[f.reason] || f.reason || error.reason || error.code))));
+      box.append(el('div', { class: 'banner error', role: 'alert' },
+        el('div', { class: 'banner-content' }, el('p', {}, errorText(error)),
+          el('details', { open: ui.errorDetails, ontoggle: e => { ui.errorDetails = e.target.open; } }, el('summary', {}, t().detailsLabel),
+            el('p', { class: 'note' }, error.code + (error.reason ? ' / ' + error.reason : '')),
+            folders.length ? el('ul', { class: 'file-list' }, folders) : el('p', { class: 'notes' }, error.message || '')),
+          diagnosticActions(true))));
+    }
+    const cs = s.catalogStatus;
+    const error = cs && cs.error || s.catalogError;
+    if (error || (cs && cs.source === 'cache')) {
+      const signature = error && error.code === 'CATALOG_SIGNATURE';
+      const offline = error && (error.offline || error.code === 'CATALOG_UNAVAILABLE');
+      const message = error ? signature ? t().signatureFailed : offline ? t().offlineList : errorText(error) : '';
+      const cached = cs ? cs.source === 'cache' : error && (error.cached || error.offline);
+      const meta = cs ? fill(t().verifiedList, { time: formatTime(cs.verifiedAt), serial: cs.serial ?? '—' }) : '';
+      const retry = cs && cs.retry;
+      box.append(el('div', { class: 'banner warn' }, el('div', { class: 'banner-content' },
+        el('p', {}, [message, cached ? t().cachedList : '', meta].filter(Boolean).join('\n')),
+        retry && retry.nextAt ? el('p', { class: 'note' }, fill(t().nextCheck, { time: formatTime(retry.nextAt) })) : null,
+        el('div', { class: 'banner-actions' },
+          el('button', { type: 'button', class: 'link', disabled: Boolean(ui.working), onclick: () => load(true) }, t().retryCatalog),
+          el('button', { type: 'button', class: 'link', onclick: copyReport }, t().diagnostics),
+          retry && api.cancelCatalogRetry ? el('button', { type: 'button', class: 'link', onclick: async () => { await api.cancelCatalogRetry(); await load(); } }, t().cancelRetry) : null))));
     }
     const update = s.managerUpdate;
     const latest = s.latestManager;
@@ -215,6 +269,26 @@
       box.append(banner('info', fill(t().managerUpdate, { v: latest.latestVersion }),
         latest.downloadUrl ? el('button', { class: 'link', type: 'button', onclick: () => api.open(latest.downloadUrl) }, t().download) : null));
     }
+  }
+
+  function formatTime(value) {
+    if (!value || Number.isNaN(Date.parse(value))) return t().timeUnknown;
+    return new Date(value).toLocaleString(ui.language);
+  }
+
+  function componentDetails(plugin) {
+    const components = plugin.components || [];
+    const duplicates = plugin.duplicates || [];
+    const rows = components.flatMap(c => (c.found || []).map(f => el('li', {},
+      el('strong', {}, c.name), ' · ' + (f.version || t().unknownVersion),
+      f.aeName ? el('div', { class: 'note' }, f.aeName) : null,
+      el('code', {}, f.path))));
+    if (!rows.length && !duplicates.length) return null;
+    return el('details', { class: 'file-details', open: ui.openFiles.has(plugin.id), ontoggle: e => { if (e.target.open) ui.openFiles.add(plugin.id); else ui.openFiles.delete(plugin.id); } }, el('summary', {}, t().componentDetails),
+      el('ul', { class: 'file-list' }, rows),
+      duplicates.length ? el('div', { class: 'duplicate-warning' }, t().duplicateWarning,
+        el('ul', { class: 'file-list' }, duplicates.map(f => el('li', {}, f.component + ' · ' + (f.version || t().unknownVersion),
+          f.aeName ? el('div', {}, f.aeName) : null, el('code', {}, f.path))))) : null);
   }
 
   function compareVersions(a, b) {
@@ -314,7 +388,7 @@
     box.replaceChildren();
     for (const plugin of ui.status.plugins) {
       const versions = el('div', { class: 'versions' },
-        el('span', {}, `${t().installed} `, el('b', {}, plugin.installedVersion || plugin.externalVersion || '—')),
+        el('span', {}, `${t().installed} `, el('b', {}, plugin.installedVersion || (plugin.externalVersion === 'unknown' ? t().unknownVersion : plugin.externalVersion) || '—')),
         plugin.latestVersion ? el('span', {}, `${t().latest} `, el('b', {}, plugin.latestVersion)) : null,
         plugin.versions && plugin.versions.length > 1 && !['manager-too-old', 'unavailable', 'orphaned'].includes(plugin.status)
           ? el('button', { type: 'button', class: 'link other-versions', onclick: () => openVersions(plugin) }, t().otherVersions) : null);
@@ -334,6 +408,8 @@
           plugin.description ? el('p', { class: 'description' }, local(plugin.description)) : null,
           versions,
           hint ? el('p', { class: 'hint' }, hint) : null,
+          (plugin.duplicates || []).length ? el('p', { class: 'duplicate-warning' }, t().duplicateWarning) : null,
+          componentDetails(plugin),
           details,
           progressView(plugin)),
         el('div', { class: 'card-actions' }, pluginActions(plugin))));
@@ -637,6 +713,7 @@
   // Pick up AE being opened/closed and new installs without a manual refresh.
   setInterval(() => { if (!ui.working && document.visibilityState === 'visible') load(false); }, 8000);
 
+  if (api.onStatusChanged) api.onStatusChanged(() => { if (!ui.working) load(false); });
   load(true);
   loadLicense(true);
 })();

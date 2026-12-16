@@ -1,5 +1,10 @@
 {
   "manager": {
+    "0.2.3": {
+      "ko": "Mac에서 After Effects 폴더 권한(Adobe 기본값) 때문에 플러그인 설치가 막히던 문제를 고쳤습니다. 설치가 막히면 이유와 폴더를 알려 줍니다. 최신 목록을 한 번에 받아 배포 직후 서명 오류가 나지 않게 했고, 같은 플러그인이 다른 폴더에 또 있으면 알려 줍니다.",
+      "en": "Fixed plug-in installs being refused on Mac because of the After Effects folder permissions Adobe sets by default. When an install is refused, the reason and folder are shown. The catalog now arrives in one file, so a release no longer causes signature errors, and copies of the same plug-in in other folders are pointed out.",
+      "ja": "Mac で After Effects フォルダーの権限（Adobe の既定値）のためにプラグインのインストールが拒否される問題を修正しました。拒否された場合は理由とフォルダーを表示します。カタログを 1 つのファイルで受け取るようにし、公開直後の署名エラーを防ぎます。別のフォルダーにある同じプラグインのコピーもお知らせします。"
+    },
     "0.2.2": {
       "ko": "서명된 CEP 패널은 디버그 모드(PlayerDebugMode) 동의 없이 설치합니다. 서명 없는 패널이 남지 않으면 디버그 모드를 다시 끕니다.",
       "en": "Signed CEP panels install without asking to enable PlayerDebugMode, and it is turned off again once no unsigned panel is left.",

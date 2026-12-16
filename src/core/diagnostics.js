@@ -71,6 +71,9 @@ function errorDetails(error) {
     code: error.code || 'ERROR',
     message: error.message,
     rollback: error.rollbackProblems && error.rollbackProblems.length ? error.rollbackProblems.join(' | ') : undefined,
+    ...(error.reason ? { reason: error.reason } : {}),
+    ...(Array.isArray(error.folders) && error.folders.length
+      ? { folders: error.folders.map((f) => `${f.name || '?'}: ${f.reason || '?'} ${f.path || ''}`.trim()).join(' | ') } : {}),
   };
 }
 
@@ -90,7 +93,10 @@ function buildReport({ app, os, status, statusError, logLines = [], lastError, r
   add(`Electron: ${app.electron}`);
   add(`OS: ${os.platform} ${os.release} ${os.arch}${os.version ? ` (${os.version})` : ''}`);
   add(`Language: ${app.locale || '-'}`);
-  if (lastError) add(`Last error: ${lastError.code || 'ERROR'}: ${lastError.message || ''}`);
+  if (lastError) {
+    add(`Last error: ${lastError.code || 'ERROR'}${lastError.reason ? ` (${lastError.reason})` : ''}: ${lastError.message || ''}`);
+    for (const f of Array.isArray(lastError.folders) ? lastError.folders : []) add(`  - ${f.name || '?'}: ${f.reason || '?'} at ${f.path || '-'}`);
+  }
   // The license summary carries no key, only its state.
   if (license) {
     if (!license.enabled) add('License: off');
@@ -100,6 +106,12 @@ function buildReport({ app, os, status, statusError, logLines = [], lastError, r
   add();
   if (status) {
     add(`Catalog serial: ${status.catalogSerial ?? '-'}${status.catalogError ? ` (error: ${status.catalogError.code || ''} ${status.catalogError.message || ''})` : ''}`);
+    const cs = status.catalogStatus;
+    if (cs) {
+      add(`Catalog: ${cs.source || '-'} via ${cs.via || '-'}, verified ${cs.verifiedAt || '-'}, last check ${cs.lastAttemptAt || '-'}`);
+      if (cs.error) add(`  last check problem: ${cs.error.code || ''} ${cs.error.message || ''}`);
+      if (cs.retry) add(`  next check ${cs.retry.nextAt} (attempt ${cs.retry.attempt} of ${cs.retry.maxAttempts})`);
+    }
     add(`After Effects running: ${status.aeRunning ? 'yes' : 'no'}`);
     add('After Effects:');
     if (!status.aeInstalls || !status.aeInstalls.length) add('  (none found)');
@@ -110,6 +122,10 @@ function buildReport({ app, os, status, statusError, logLines = [], lastError, r
       const installed = plugin.installedVersion || plugin.externalVersion || '-';
       const extra = plugin.missing && plugin.missing.length ? ` missing=${plugin.missing.length}` : '';
       add(`  - ${name} [${plugin.id}]: ${plugin.status} (installed ${installed}, latest ${plugin.latestVersion || '-'})${extra}`);
+      for (const component of Array.isArray(plugin.components) ? plugin.components : []) {
+        for (const found of component.found || []) add(`      ${component.name}: ${found.version || 'version unknown'} at ${found.path}`);
+      }
+      for (const dup of Array.isArray(plugin.duplicates) ? plugin.duplicates : []) add(`      duplicate ${dup.component}: ${dup.version || 'version unknown'} at ${dup.path}`);
     }
   } else if (statusError) {
     add(`Status unavailable: ${statusError.code || 'ERROR'}: ${statusError.message || ''}`);
