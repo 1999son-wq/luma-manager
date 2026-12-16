@@ -97,7 +97,11 @@ async function main() {
   // Install only into AE 2025 and 2026.
   await page.locator('.chip', { hasText: '2024' }).locator('input').uncheck();
   await card('LUMA Color').getByRole('button', { name: '설치(교체)' }).click();
+  // Existing files: confirm the replacement first (lists the replace targets).
   await page.waitForSelector('dialog[open]');
+  await shot('2a-replace-confirm');
+  await page.locator('#confirm-ok').click();
+  await page.getByRole('button', { name: '허용하고 설치' }).waitFor();
   await shot('2-cep-consent');
   await page.getByRole('button', { name: '허용하고 설치' }).click();
   await page.waitForFunction(() => document.querySelector('.toast.success'));
