@@ -115,7 +115,7 @@ async function main() {
   await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v14, '1.0.14', textFill, rm)));
   await page.getByRole('button', { name: '새로고침' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.badge')].some((b) => b.textContent === '업데이트 있음'));
-  await card('LUMA Color').locator('details summary').click();
+  await card('LUMA Color').locator('details:not(.file-details) summary').click();
   await shot('4-update-available');
   await card('LUMA Color').getByRole('button', { name: '업데이트' }).click();
   await card('LUMA Color').locator('.badge', { hasText: '최신 버전' }).waitFor();
