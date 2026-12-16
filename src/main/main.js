@@ -45,6 +45,13 @@ const manager = createManager({
   host,
   managerVersion: app.getVersion(),
   catalogUrl: CATALOG_URL,
+  // Development override for the bundle; otherwise catalog.bundle.json next to catalog.json.
+  catalogBundleUrl: (!app.isPackaged && process.env.LUMA_CATALOG_BUNDLE_URL) || pkg.lumaManager.catalogBundleUrl,
+  // A background catalog check finished (newer catalog, or retries ended): tell the window.
+  onCatalogChange: () => {
+    catalogLoadedAt = Date.now();
+    if (window && !window.isDestroyed()) window.webContents.send('luma:status-changed');
+  },
   fetchImpl: (url, options) => net.fetch(url, options),
   allowUnsigned: ALLOW_UNSIGNED,
   allowInsecureUrls: !app.isPackaged,
@@ -92,10 +99,10 @@ function serializeError(error, action) {
   if (NOT_FAILURES.has(error.code)) {
     log.write('note', { action, code: error.code });
   } else {
-    lastError = { code: error.code || 'ERROR', message: error.message };
+    lastError = { code: error.code || 'ERROR', message: error.message, reason: error.reason, folders: error.folders };
     log.write('error', { action, ...diagnostics.errorDetails(error) });
   }
-  return { error: { code: error.code || 'ERROR', message: error.message, cepVersions: error.cepVersions, rollbackProblems: error.rollbackProblems, devices: error.devices, maxDevices: error.maxDevices } };
+  return { error: { code: error.code || 'ERROR', message: error.message, cepVersions: error.cepVersions, rollbackProblems: error.rollbackProblems, devices: error.devices, maxDevices: error.maxDevices, reason: error.reason, folders: error.folders } };
 }
 
 // Only one install/uninstall at a time.
@@ -127,6 +134,12 @@ ipcMain.handle('luma:status', async (_event, { refresh = false } = {}) => {
   } catch (error) {
     return serializeError(error, 'status');
   }
+});
+
+// Stop the scheduled background catalog checks (the user can still refresh).
+ipcMain.handle('luma:cancel-catalog-retry', async () => {
+  manager.cancelCatalogRetry();
+  return { result: true };
 });
 
 // The manager's own update, with whether this copy can replace itself.

@@ -41,7 +41,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { validateCatalog, verifySignature } = require('../src/core/catalog.js');
+const { validateCatalog, verifySignature, makeCatalogBundle, readCatalogBundle } = require('../src/core/catalog.js');
 const { listEntries, checkEntries } = require('../src/core/zip.js');
 const { isValid } = require('../src/core/version.js');
 
@@ -235,14 +235,30 @@ async function sign(opts) {
   const signature = crypto.sign(null, bytes, key).toString('base64');
   if (!verifySignature(bytes, signature)) die('The signing key is not listed in src/core/trust.js; the app would reject this catalog.');
   fs.writeFileSync(`${catalogFile}.sig`, `${signature}\n`);
-  console.log(`Signed: ${catalogFile}.sig`);
+  // 0.2.3+: the same bytes and signature in one file (catalog.bundle.json),
+  // so one download always has a matching pair. catalog.json and .sig stay
+  // for LUMA Manager 0.2.2 and older.
+  const bundleFile = path.join(path.dirname(catalogFile), 'catalog.bundle.json');
+  fs.writeFileSync(bundleFile, makeCatalogBundle(bytes, signature));
+  console.log(`Signed: ${catalogFile}.sig and ${bundleFile}`);
 }
 
 function verify(opts) {
   const catalogFile = need(opts, 'catalog');
   const bytes = fs.readFileSync(catalogFile);
-  const ok = verifySignature(bytes, fs.readFileSync(`${catalogFile}.sig`, 'utf8'));
+  let ok = verifySignature(bytes, fs.readFileSync(`${catalogFile}.sig`, 'utf8'));
   console.log(ok ? 'Signature OK' : 'Signature INVALID');
+  const bundleFile = path.join(path.dirname(catalogFile), 'catalog.bundle.json');
+  if (fs.existsSync(bundleFile)) {
+    let bundle = null;
+    try { bundle = readCatalogBundle(fs.readFileSync(bundleFile)); } catch { /* reported below */ }
+    const same = Boolean(bundle) && Buffer.compare(bundle.bytes, bytes) === 0 && verifySignature(bundle.bytes, bundle.signature);
+    console.log(same ? 'Bundle OK (same catalog, signature valid)' : 'Bundle INVALID or out of date: run "sign" again');
+    ok = ok && same;
+  } else {
+    console.log('Bundle missing (catalog.bundle.json): run "sign" again');
+    ok = false;
+  }
   if (ok) validateCatalog(JSON.parse(bytes.toString('utf8')));
   process.exit(ok ? 0 : 1);
 }

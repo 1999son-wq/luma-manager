@@ -24,7 +24,7 @@ const { parseCatalog } = require('./catalog');
 const { hashFile } = require('./download');
 const { listEntries, checkEntries } = require('./zip');
 const { applyOps, pruneBackups } = require('./ops');
-const { assertRealPath, assertNoLinks, assertRootOwned, secureSystemData, secureSubdir } = require('./safefs');
+const { assertRealPath, assertNoLinks, assertRootOwned, folderIdentity, verifyIdentity, secureSystemData, secureSubdir } = require('./safefs');
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const NONCE_PATTERN = /^[0-9a-f]{16,64}$/;
@@ -32,6 +32,16 @@ const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 
 function refuse(message) {
   return Object.assign(new Error(message), { code: 'REFUSED' });
+}
+
+// Why an AE folder was refused, for the UI: permission problems (the folder
+// is fine but its owner/mode/ACL is not accepted) versus anything that looks
+// like the folder is not what it claims to be.
+const PERMISSION_REASONS = new Set(['not-root-owned', 'group-writable', 'other-writable', 'acl-writable']);
+function folderError(folders) {
+  const first = folders[0];
+  const code = PERMISSION_REASONS.has(first.reason) ? 'AE_FOLDER_PERMISSIONS' : 'AE_FOLDER_UNSAFE';
+  return Object.assign(new Error(`After Effects folder refused (${first.reason}): ${first.path}`), { code, reason: first.reason, folders });
 }
 
 // Read the request without following a link at the file itself.
@@ -84,7 +94,16 @@ async function copyRegularFile(from, to, maxSize) {
 // after the same checks: a real AE top folder, owned by root, not writable
 // by others, and holding Adobe's app. Windows uses only the scan and the
 // registry (HKLM), which the user cannot change.
-async function checkedAfterEffects(host, requested = []) {
+//
+// macOS policy (0.2.3): the AE top folder may be group-writable when its
+// group is admin (Adobe's installer leaves it root:admin 775); the admin
+// group is trusted for that folder only. The Plug-ins folder itself, and the
+// manager's system folders, stay strict (root-owned, no group/other/ACL
+// write). See safefs.assertRootOwned.
+//
+// Returns { accepted: [{ name, folder, pluginDir, identities }], rejected:
+// [{ name, folder, pluginDir, path, reason, message }] }.
+async function checkAfterEffectsFolders(host, requested = []) {
   const P = host.path;
   const candidates = await host.findAfterEffects();
   if (host.key === 'mac') {
@@ -95,21 +114,33 @@ async function checkedAfterEffects(host, requested = []) {
       if (ae && P.resolve(ae.pluginDir) === dir) { candidates.push(ae); known.add(dir); }
     }
   }
-  const result = [];
+  const accepted = [];
+  const rejected = [];
   for (const ae of candidates) {
+    const base = { name: ae.name, folder: P.dirname(P.resolve(ae.pluginDir)), pluginDir: P.resolve(ae.pluginDir) };
     try {
-      const folder = await assertRealPath(host, P.dirname(ae.pluginDir));
-      const pluginDir = await assertRealPath(host, ae.pluginDir);
-      await assertRootOwned(host, folder);
+      const folder = await assertRealPath(host, base.folder);
+      const pluginDir = await assertRealPath(host, base.pluginDir);
+      await assertRootOwned(host, folder, { allowAdminGroupWrite: true });
       await assertRootOwned(host, pluginDir);
       if (host.key === 'mac' && !host.root) {
         const id = await host.exec('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', P.join(ae.app, 'Contents', 'Info.plist')]);
-        if (id.code !== 0 || id.stdout.trim() !== 'com.adobe.AfterEffects') continue;
+        if (id.code !== 0 || id.stdout.trim() !== 'com.adobe.AfterEffects') {
+          rejected.push({ ...base, path: ae.app, reason: 'not-after-effects', message: `Not Adobe After Effects: ${ae.app}` });
+          continue;
+        }
       }
-      result.push(pluginDir);
-    } catch { /* not a usable AE install */ }
+      accepted.push({ ...base, identities: [await folderIdentity(host, folder), await folderIdentity(host, pluginDir)] });
+    } catch (error) {
+      rejected.push({ ...base, path: error.path || base.pluginDir, reason: error.reason || 'unsafe', message: error.message });
+    }
   }
-  return result;
+  return { accepted, rejected };
+}
+
+// The verified Plug-ins folders (kept for callers that only need the list).
+async function checkedAfterEffects(host, requested = []) {
+  return (await checkAfterEffectsFolders(host, requested)).accepted.map((ae) => ae.pluginDir);
 }
 
 function validateShape(request) {
@@ -140,13 +171,31 @@ async function runRequest(host, request, { keys } = {}) {
   const components = build.components.filter((c) => c.type === 'ae-plugin');
   const allowedNames = new Set(components.map((c) => P.basename(c.source)));
 
-  const pluginDirs = await checkedAfterEffects(host, [...request.aeTargets, ...request.removeDests.map((d) => P.dirname(d))]);
+  const checked = await checkAfterEffectsFolders(host, [...request.aeTargets, ...request.removeDests.map((d) => P.dirname(d))]);
+  const pluginDirs = checked.accepted.map((ae) => ae.pluginDir);
   const inPluginDir = (dest) => {
     const resolved = P.resolve(dest);
     return pluginDirs.some((dir) => P.dirname(resolved) === dir) && allowedNames.has(P.basename(resolved));
   };
   const targets = request.aeTargets.map((dir) => P.resolve(dir));
-  if (!targets.every((dir) => pluginDirs.includes(dir))) throw refuse('Target is not a verified After Effects Plug-ins folder');
+  const unverified = targets.filter((dir) => !pluginDirs.includes(dir));
+  if (unverified.length) {
+    const reasons = checked.rejected.filter((ae) => unverified.includes(ae.pluginDir));
+    if (reasons.length) throw folderError(reasons);
+    throw refuse('Target is not a verified After Effects Plug-ins folder');
+  }
+  // Right before each change (and again before its final rename) the AE
+  // folder and its Plug-ins folder must still be the ones checked above.
+  const verifyFor = (dest) => {
+    const ae = checked.accepted.find((entry) => P.dirname(P.resolve(dest)) === entry.pluginDir);
+    return async () => {
+      try {
+        for (const identity of ae.identities) await verifyIdentity(host, identity);
+      } catch (error) {
+        throw folderError([{ name: ae.name, folder: ae.folder, pluginDir: ae.pluginDir, path: error.path || ae.pluginDir, reason: error.reason || 'changed', message: error.message }]);
+      }
+    };
+  };
   // Removals are limited to this plug-in's effect names inside verified
   // Plug-ins folders; anything else is left alone and reported.
   const removeDests = request.removeDests.map((d) => P.resolve(d));
@@ -173,12 +222,15 @@ async function runRequest(host, request, { keys } = {}) {
       for (const component of components) {
         const source = P.join(base, ...component.source.split('/'));
         await fsp.lstat(source);
-        for (const dir of targets) ops.push({ kind: 'install', source, dest: P.join(dir, P.basename(source)) });
+        for (const dir of targets) {
+          const dest = P.join(dir, P.basename(source));
+          ops.push({ kind: 'install', source, dest, verify: verifyFor(dest) });
+        }
       }
     }
     const installing = new Set(ops.map((op) => op.dest));
     for (const dest of removeDests) {
-      if (!installing.has(dest) && !skipped.includes(dest)) ops.push({ kind: 'remove', dest });
+      if (!installing.has(dest) && !skipped.includes(dest)) ops.push({ kind: 'remove', dest, verify: verifyFor(dest) });
     }
     ops.forEach((op, index) => { op.backupDir = P.join(backupBase, String(index)); });
     await applyOps(host, ops);
@@ -211,12 +263,14 @@ async function runRequestFile(file, { hostOptions, keys } = {}) {
     result = { ok: true, ...(await runRequest(host, request, { keys })) };
   } catch (error) {
     result = { ok: false, code: error.code || 'ERROR', message: error.message, rollbackProblems: error.rollbackProblems || [] };
+    if (error.reason) result.reason = error.reason;
+    if (Array.isArray(error.folders)) result.folders = error.folders;
   }
   if (host && nonce) await writeResult(host, nonce, result).catch(() => {});
   return result;
 }
 
-module.exports = { runRequest, runRequestFile, checkedAfterEffects, NONCE_PATTERN };
+module.exports = { runRequest, runRequestFile, checkedAfterEffects, checkAfterEffectsFolders, NONCE_PATTERN };
 
 // Entry point when started as `ELECTRON_RUN_AS_NODE=1 <app> privileged.js <request>`.
 if (require.main === module) {

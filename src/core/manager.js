@@ -4,7 +4,7 @@
 const fsp = require('node:fs/promises');
 const crypto = require('node:crypto');
 const { fileURLToPath } = require('node:url');
-const { parseCatalog, isManagerTooOld, buildVersion, catalogEntries } = require('./catalog');
+const { parseCatalog, isManagerTooOld, buildVersion, catalogEntries, readCatalogBundle, bundleUrlFor } = require('./catalog');
 const { compare } = require('./version');
 const { listEntries, checkEntries } = require('./zip');
 const { download } = require('./download');
@@ -23,7 +23,16 @@ const stamp = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\.
 function createManager({
   host, managerVersion, catalogUrl, fetchImpl = globalThis.fetch,
   allowUnsigned = false, allowInsecureUrls = false, keys, elevate, minCatalogSerial = 0,
-  catalogAttempts: CATALOG_ATTEMPTS = 3, retryDelayMs = 3000,
+  catalogAttempts: CATALOG_ATTEMPTS = 2, retryDelayMs = 1500,
+  // catalog.bundle.json (catalog + signature in one answer); derived from
+  // catalogUrl when not given. null/'' turns it off.
+  catalogBundleUrl,
+  // After a signature mismatch or an older catalog (CDN catching up), checks
+  // again in the background at these delays (about 7.5 minutes in all, longer
+  // than the CDN's 5-minute cache). onCatalogChange runs when such a check
+  // brings a newer catalog or the retries end.
+  backgroundRetryDelaysMs = [30000, 60000, 120000, 240000],
+  onCatalogChange = () => {},
   // Headers for a package URL (the license token for the license server's
   // /v1/packages). Returns {} for anything else.
   downloadHeaders = async () => ({}),
@@ -34,6 +43,11 @@ function createManager({
   let catalogNotice = null;
   let catalogRaw = null; // signed bytes, handed to the elevated helper to verify itself
   let catalogError = null;
+  const bundleUrl = catalogBundleUrl === undefined ? bundleUrlFor(catalogUrl) : catalogBundleUrl || null;
+  // Shown to the UI as status.catalogStatus (see the 0.2.3 contract).
+  let catalogStatus = { serial: null, source: null, via: null, verifiedAt: null, lastAttemptAt: null, error: null, retry: null };
+  let retryTimer = null;
+  let retryAttempt = 0;
 
   async function readState() {
     try {
@@ -66,23 +80,60 @@ function createManager({
   // not reported as a problem.
   const TRANSIENT = new Set(['CATALOG_SIGNATURE', 'CATALOG_ROLLBACK']);
 
+  // Newest-first sources: the bundle (one answer, always a matching pair),
+  // then catalog.json + catalog.json.sig (what 0.2.2 and older read).
   async function fetchVerified(options, seenSerial) {
+    const check = (bytes, signature, via) => {
+      const fresh = parseCatalog(bytes, signature, options);
+      // A replayed older catalog (still validly signed) must not roll
+      // customers back to an older plug-in or manager.
+      if ((fresh.serial || 0) < Math.max(seenSerial, minCatalogSerial)) throw fail('CATALOG_ROLLBACK', 'The server returned an older catalog than this computer has already seen');
+      return { fresh, bytes, signature, via };
+    };
+    if (bundleUrl && !allowUnsigned) {
+      try {
+        const { bytes, signature } = readCatalogBundle(await fetchBytes(bundleUrl));
+        return check(bytes, signature, 'bundle');
+      } catch { /* not published yet, or stale/broken: use the two files */ }
+    }
     const bytes = await fetchBytes(catalogUrl);
     const signature = allowUnsigned ? '' : (await fetchBytes(`${catalogUrl}.sig`)).toString('utf8');
-    const fresh = parseCatalog(bytes, signature, options);
-    // A replayed older catalog (still validly signed) must not roll
-    // customers back to an older plug-in or manager.
-    if ((fresh.serial || 0) < Math.max(seenSerial, minCatalogSerial)) throw fail('CATALOG_ROLLBACK', 'The server returned an older catalog than this computer has already seen');
-    return { fresh, bytes, signature };
+    return check(bytes, signature, 'pair');
+  }
+
+  function cancelCatalogRetry() {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+    retryAttempt = 0;
+    catalogStatus = { ...catalogStatus, retry: null };
+  }
+
+  function scheduleRetry() {
+    if (retryAttempt >= backgroundRetryDelaysMs.length) { cancelCatalogRetry(); return; }
+    const delay = backgroundRetryDelaysMs[retryAttempt];
+    retryAttempt += 1;
+    const attempt = retryAttempt;
+    catalogStatus = { ...catalogStatus, retry: { nextAt: new Date(Date.now() + delay).toISOString(), attempt, maxAttempts: backgroundRetryDelaysMs.length } };
+    retryTimer = setTimeout(async () => {
+      retryTimer = null;
+      const before = catalog ? catalog.serial : null;
+      try { await loadCatalog({ background: true }); } catch { /* reported through status */ }
+      const changed = (catalog ? catalog.serial : null) !== before || !catalogStatus.retry;
+      if (changed) { try { onCatalogChange(catalogStatus); } catch { /* UI gone */ } }
+    }, delay);
+    if (retryTimer.unref) retryTimer.unref();
   }
 
   // Loads the catalog from the network; falls back to the last verified copy.
-  async function loadCatalog() {
+  // A manual call cancels any scheduled background check and starts over.
+  async function loadCatalog({ background = false } = {}) {
+    if (!background) cancelCatalogRetry();
     const cacheFile = P.join(host.paths.appData, 'catalog-cache.json');
     const options = { allowUnsigned, allowInsecureUrls, keys };
     const state = await readState();
     const seenSerial = state.catalogSerial || 0;
     catalogNotice = null;
+    const attemptAt = new Date().toISOString();
     try {
       let result;
       for (let attempt = 1; ; attempt++) {
@@ -94,33 +145,45 @@ function createManager({
           await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
         }
       }
-      const { fresh, bytes, signature } = result;
+      const { fresh, bytes, signature, via } = result;
       const serial = fresh.serial || 0;
       catalog = fresh;
       catalogRaw = { catalog: bytes.toString('base64'), signature };
       catalogError = null;
       if (serial > seenSerial) { state.catalogSerial = serial; await writeState(state); }
       await fsp.mkdir(host.paths.appData, { recursive: true });
-      await fsp.writeFile(cacheFile, JSON.stringify({ catalog: bytes.toString('base64'), signature }));
+      const temporary = `${cacheFile}.${process.pid}.tmp`;
+      await fsp.writeFile(temporary, JSON.stringify({ catalog: bytes.toString('base64'), signature, verifiedAt: attemptAt, via }));
+      await fsp.rename(temporary, cacheFile);
+      cancelCatalogRetry();
+      catalogStatus = { serial: fresh.serial ?? null, source: 'network', via, verifiedAt: attemptAt, lastAttemptAt: attemptAt, error: null, retry: null };
     } catch (error) {
       catalogError = { code: error.code || 'CATALOG_UNAVAILABLE', message: error.message };
+      catalogStatus = { ...catalogStatus, lastAttemptAt: attemptAt, error: { ...catalogError } };
       try {
         const cached = JSON.parse(await fsp.readFile(cacheFile, 'utf8'));
         const parsed = parseCatalog(Buffer.from(cached.catalog, 'base64'), cached.signature, options);
         if ((parsed.serial || 0) < minCatalogSerial) throw new Error('Cached catalog is too old');
         catalog = parsed;
         catalogRaw = { catalog: cached.catalog, signature: cached.signature };
+        catalogStatus = { ...catalogStatus, serial: parsed.serial ?? null, source: 'cache', via: cached.via || null, verifiedAt: cached.verifiedAt || catalogStatus.verifiedAt || null };
         if (error.code === 'CATALOG_ROLLBACK' && (parsed.serial || 0) >= seenSerial) {
           // The server is only behind this computer: the cached copy is
           // already the newest catalog. Nothing to tell the customer.
           catalogNotice = catalogError;
           catalogError = null;
+          // Nothing for the UI to warn about either.
+          catalogStatus = { ...catalogStatus, source: 'cache-current', error: null };
         } else if (TRANSIENT.has(error.code)) {
           catalogError.cached = true;
         } else {
           catalogError.offline = true;
         }
       } catch { /* nothing cached */ }
+      // Mismatched catalog/signature or a lagging server usually clears up
+      // within the CDN's cache time: look again later, without blocking.
+      if (TRANSIENT.has(error.code) && catalogError) scheduleRetry();
+      else if (background) cancelCatalogRetry();
     }
     return catalog;
   }
@@ -161,21 +224,98 @@ function createManager({
     }
   }
 
-  async function detectExternal(build, aeInstalls) {
-    for (const component of build.components) {
-      const dests = component.type === 'app'
-        ? (await appDirs()).map((dir) => P.join(dir, P.basename(component.source)))
-        : await destinations(component, aeInstalls.map((ae) => ae.pluginDir));
-      for (const dest of dests) {
-        if (!(await exists(dest))) continue;
-        if (component.versionProbe) {
-          const version = await readProbe(P.join(dest, ...component.versionProbe.file.split('/')), component.versionProbe.pattern);
-          if (version) return version;
+  // Version of an installed copy from the catalog's versionProbe: `plistKey`
+  // (0.2.3+, read from the property list, XML or binary) or the `pattern`.
+  async function probeVersion(dest, probe) {
+    if (!probe) return { version: null, versionSource: null };
+    const file = P.join(dest, ...probe.file.split('/'));
+    if (probe.plistKey) {
+      let version = null;
+      if (host.key === 'mac' && !host.root) {
+        const result = await host.exec('/usr/bin/plutil', ['-extract', probe.plistKey, 'raw', '-o', '-', file]);
+        if (result.code === 0 && result.stdout.trim()) version = result.stdout.trim();
+      }
+      if (!version) {
+        const key = probe.plistKey.replace(/[.]/g, '\\.');
+        version = await readProbe(file, `<key>${key}</key>\\s*<string>([^<]+)</string>`);
+      }
+      if (version) return { version, versionSource: 'plist' };
+    }
+    const version = await readProbe(file, probe.pattern);
+    return version ? { version, versionSource: 'probe' } : { version: null, versionSource: null };
+  }
+
+  const aeNameOf = (aeInstalls, dest) => {
+    const ae = aeInstalls.find((entry) => P.dirname(dest) === entry.pluginDir);
+    return ae ? ae.name : null;
+  };
+
+  // Same-named bundles of an ae-plugin component elsewhere under a Plug-ins
+  // folder (up to two levels down, e.g. Plug-ins/Luma/LumaParticles.plugin).
+  // Reported only: the manager never replaces or deletes them.
+  async function findDuplicates(name, aeInstalls, expected) {
+    const found = [];
+    const walk = async (dir, depth, ae) => {
+      let entries;
+      try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+        const full = P.join(dir, entry.name);
+        if (entry.name === name) {
+          if (!expected.has(full)) found.push({ path: full, aeName: ae.name });
+        } else if (depth < 2 && !/\.(plugin|bundle|app)$/i.test(entry.name) && !entry.name.startsWith('.')) {
+          await walk(full, depth + 1, ae);
         }
-        return 'unknown';
+      }
+    };
+    for (const ae of aeInstalls) await walk(ae.pluginDir, 0, ae);
+    return found;
+  }
+
+  // Per component: where copies are, their versions, what an install would
+  // replace; plus same-named copies outside those places (see the 0.2.3
+  // contract, status.plugins[].components / duplicates).
+  async function inspectComponents(build, aeInstalls, installed) {
+    const targets = installed && Array.isArray(installed.aeTargets) && installed.aeTargets.length
+      ? installed.aeTargets : aeInstalls.map((ae) => ae.pluginDir);
+    const components = [];
+    const duplicates = [];
+    for (const component of build.components) {
+      const name = P.basename(component.source);
+      const places = component.type === 'app'
+        ? (await appDirs()).map((dir) => P.join(dir, name))
+        : await destinations(component, aeInstalls.map((ae) => ae.pluginDir));
+      const found = [];
+      for (const dest of places) {
+        if (!(await exists(dest))) continue;
+        let { version, versionSource } = await probeVersion(dest, component.versionProbe);
+        if (!version && installed && installed.components.some((c) => c.dest === dest)) {
+          version = installed.version;
+          versionSource = 'state';
+        }
+        found.push({ path: dest, version, versionSource, aeName: component.type === 'ae-plugin' ? aeNameOf(aeInstalls, dest) : null });
+      }
+      const replaceTargets = component.type === 'app'
+        ? [P.join(await appDir(), name)]
+        : await destinations(component, targets);
+      components.push({ type: component.type, name, found, replaceTargets });
+      if (component.type === 'ae-plugin') {
+        for (const dup of await findDuplicates(name, aeInstalls, new Set(places))) {
+          const { version } = await probeVersion(dup.path, component.versionProbe);
+          duplicates.push({ component: name, path: dup.path, version, aeName: dup.aeName });
+        }
       }
     }
-    return null;
+    return { components, duplicates };
+  }
+
+  // A version for the old single "installed outside the manager" line: the
+  // first version read from any component, else 'unknown' when files exist.
+  function externalVersionOf(components) {
+    const all = components.flatMap((c) => c.found);
+    if (!all.length) return null;
+    const known = all.find((f) => f.version);
+    return known ? known.version : 'unknown';
   }
 
   async function getStatus() {
@@ -197,6 +337,7 @@ function createManager({
         // Every version the user can pick ("other versions"), newest first.
         versions: build ? [build, ...(build.previous || [])].filter((b) => !b.unsupported).map((b) => ({ version: buildVersion(plugin, b), size: b.size })) : [],
       };
+      if (build) Object.assign(entry, await inspectComponents(build, aeInstalls, installed));
       if (!build) entry.status = 'unavailable';
       else if (isManagerTooOld(plugin, managerVersion, build)) entry.status = 'manager-too-old';
       else if (installed) {
@@ -205,7 +346,7 @@ function createManager({
         entry.missing = missing;
         entry.status = missing.length ? 'broken' : compare(installed.version, entry.latestVersion) < 0 ? 'update-available' : 'installed';
       } else {
-        entry.externalVersion = await detectExternal(build, aeInstalls);
+        entry.externalVersion = externalVersionOf(entry.components);
         entry.status = entry.externalVersion ? 'external' : 'not-installed';
       }
       plugins.push(entry);
@@ -224,6 +365,7 @@ function createManager({
       latestManager: catalog && catalog.manager ? catalog.manager : null,
       catalogError,
       catalogNotice,
+      catalogStatus: { ...catalogStatus, error: catalogStatus.error ? { ...catalogStatus.error } : null, retry: catalogStatus.retry ? { ...catalogStatus.retry } : null },
       aeInstalls: aeInstalls.map(({ name, pluginDir, custom }) => ({ name, pluginDir, custom: Boolean(custom) })),
       aeRunning: await host.isAfterEffectsRunning(),
       settings: state.settings,
@@ -525,7 +667,7 @@ function createManager({
     onProgress({ phase: 'done' });
   }
 
-  return { loadCatalog, getStatus, install, uninstall, saveSettings, addAeFolder, removeAeFolder, readState, appLaunchPath, getCatalog: () => catalog };
+  return { loadCatalog, cancelCatalogRetry, getStatus, install, uninstall, saveSettings, addAeFolder, removeAeFolder, readState, appLaunchPath, getCatalog: () => catalog };
 }
 
 module.exports = { createManager };

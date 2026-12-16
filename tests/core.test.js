@@ -442,7 +442,7 @@ test('privileged helper verifies everything itself', async () => {
   await fsp.mkdir(elsewhere);
   await fsp.rm(plugins, { recursive: true });
   await fsp.symlink(elsewhere, plugins);
-  await assert.rejects(run({}), { code: 'REFUSED' });
+  await assert.rejects(run({}), { code: 'AE_FOLDER_UNSAFE', reason: 'linked' });
   assert.equal(fs.readdirSync(elsewhere).length, 0);
 });
 
@@ -704,6 +704,11 @@ test('a lagging server does not look like an outage', async () => {
   assert.equal(status.catalogError, null);
   assert.equal(status.catalogNotice.code, 'CATALOG_ROLLBACK');
   assert.equal(manager.getCatalog().serial, 5);
+  // 0.2.3: the UI status says the cache is current, with nothing to warn about.
+  assert.equal(status.catalogStatus.source, 'cache-current');
+  assert.equal(status.catalogStatus.error, null);
+  assert.equal(status.catalogStatus.retry, null);
+  assert.equal(status.catalogStatus.serial, 5);
 
   // The server catches up between retries: the new catalog is used.
   let calls = 0;

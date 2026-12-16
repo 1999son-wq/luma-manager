@@ -31,7 +31,7 @@ async function makePackage(dir, name, files) {
 }
 
 // A fake macOS: /Applications with AE versions and an empty home folder.
-async function fakeMac(root, aeVersions = ['2024', '2025'], { running = false } = {}) {
+async function fakeMac(root, aeVersions = ['2024', '2025'], { running = false, ownership = null, acl = null } = {}) {
   for (const version of aeVersions) {
     await fsp.mkdir(path.join(root, `Applications/Adobe After Effects ${version}/Adobe After Effects ${version}.app/Contents`), { recursive: true });
     await fsp.mkdir(path.join(root, `Applications/Adobe After Effects ${version}/Plug-ins`), { recursive: true });
@@ -44,7 +44,7 @@ async function fakeMac(root, aeVersions = ['2024', '2025'], { running = false } 
     const { run } = require('../src/core/host');
     return run(file, args);
   };
-  const host = createHost({ platform: 'darwin', home: '/Users/tester', root, exec });
+  const host = createHost({ platform: 'darwin', home: '/Users/tester', root, exec, ownership, acl });
   host.calls = calls;
   return host;
 }

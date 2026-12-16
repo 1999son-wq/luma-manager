@@ -68,6 +68,9 @@ function validateComponent(component, where, platform) {
     const probe = component.versionProbe;
     if (!probe || !isSafeRelativePath(probe.file) || typeof probe.pattern !== 'string') fail('versionProbe needs file and pattern');
     try { new RegExp(probe.pattern); } catch { fail('versionProbe pattern is not a valid regular expression'); }
+    // 0.2.3+: read this key from a property list (binary or XML) instead of
+    // the pattern. Older managers ignore it and use `pattern`.
+    if (probe.plistKey !== undefined && !(typeof probe.plistKey === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(probe.plistKey))) fail('versionProbe plistKey must be a plain key name');
   }
   return true;
 }
@@ -166,6 +169,29 @@ function parseCatalog(bytes, signature, { allowUnsigned = false, allowInsecureUr
   return validateCatalog(catalog, { allowInsecureUrls });
 }
 
+// catalog.bundle.json (0.2.3+): the signed catalog bytes and their detached
+// signature in one file, so one HTTP answer always carries a matching pair
+// (raw.githubusercontent.com caches catalog.json and catalog.json.sig
+// separately, for up to 5 minutes each). The signature still covers exactly
+// the catalog bytes, as in catalog.json.sig.
+//   { "format": "luma-catalog-bundle", "version": 1, "catalog": "<base64 of catalog.json>", "signature": "<base64>" }
+const BUNDLE_FORMAT = 'luma-catalog-bundle';
+function makeCatalogBundle(catalogBytes, signature) {
+  return `${JSON.stringify({ format: BUNDLE_FORMAT, version: 1, catalog: Buffer.from(catalogBytes).toString('base64'), signature: String(signature).trim() })}\n`;
+}
+function readCatalogBundle(bytes) {
+  let data;
+  try { data = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { data = null; }
+  if (!data || data.format !== BUNDLE_FORMAT || data.version !== 1 || typeof data.catalog !== 'string' || typeof data.signature !== 'string') {
+    throw new CatalogError('Not a catalog bundle');
+  }
+  return { bytes: Buffer.from(data.catalog, 'base64'), signature: data.signature };
+}
+// catalog.json URL → catalog.bundle.json next to it (null when the name differs).
+function bundleUrlFor(catalogUrl) {
+  return /\/catalog\.json$/.test(String(catalogUrl || '')) ? String(catalogUrl).replace(/catalog\.json$/, 'catalog.bundle.json') : null;
+}
+
 // A platform build may lag behind or lead the plug-in's headline version.
 const buildVersion = (plugin, build) => (build && build.version) || plugin.version;
 
@@ -177,4 +203,5 @@ function isManagerTooOld(plugin, managerVersion, build) {
 module.exports = {
   CatalogError, COMPONENT_TYPES, PLATFORMS,
   isSafeRelativePath, isSafeName, catalogEntries, verifySignature, validateCatalog, parseCatalog, isManagerTooOld, buildVersion,
+  makeCatalogBundle, readCatalogBundle, bundleUrlFor,
 };
