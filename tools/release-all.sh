@@ -80,7 +80,8 @@ published() {
 }
 notes() {
     "$NODE" -e 'const n=(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))[process.argv[2]]||{})[process.argv[3]];
-        if(!n){console.error(`No release notes for ${process.argv[2]} ${process.argv[3]} in ${process.argv[1]}`);process.exit(1)}
+        const gap=["ko","en","ja"].filter(l=>!(n&&typeof n[l]==="string"&&n[l].trim()));
+        if(gap.length){console.error(`Release notes for ${process.argv[2]} ${process.argv[3]} in ${process.argv[1]} lack ${gap.join(", ")}`);process.exit(1)}
         for(const l of ["ko","en","ja"])process.stdout.write(`--notes-${l}\0${n[l]}\0`)' "$ROOT/tools/release-notes.json" "$1" "$2"
 }
 
@@ -100,9 +101,13 @@ for i in 0 1 2 3; do
 done
 [[ ${#TODO[@]} -gt 0 ]] || { echo "Everything is already published."; exit 0; }
 
-# Check the notes before anything is uploaded.
+# Check the notes before anything is uploaded: all three languages, and not
+# the previous version's (release.mjs notes shows them and stops otherwise).
 MANAGER_NOTES=() MYKIT_NOTES=()
 for i in "${TODO[@]}"; do
+    step "Release notes: ${NAMES[$i]} ${VERSIONS[$i]}"
+    "$NODE" "$ROOT/tools/release.mjs" notes --id "${IDS[$i]}" --version "${VERSIONS[$i]}" --base "$BASE" \
+        || die "Fix the release notes of ${NAMES[$i]} ${VERSIONS[$i]} first."
     case $i in
         0) while IFS= read -r -d '' x; do MANAGER_NOTES+=("$x"); done < <(notes manager "$V_MANAGER"); [[ ${#MANAGER_NOTES[@]} -eq 6 ]] || exit 1 ;;
         1) while IFS= read -r -d '' x; do MYKIT_NOTES+=("$x"); done < <(notes mykit "$V_MYKIT"); [[ ${#MYKIT_NOTES[@]} -eq 6 ]] || exit 1 ;;

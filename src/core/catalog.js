@@ -192,6 +192,52 @@ function bundleUrlFor(catalogUrl) {
   return /\/catalog\.json$/.test(String(catalogUrl || '')) ? String(catalogUrl).replace(/catalog\.json$/, 'catalog.bundle.json') : null;
 }
 
+// Release notes, 0.3.0+. `changelog` maps a version to its notes, on a
+// plug-in, an app or `manager`; `releaseNotes` stays for older managers and
+// always describes the headline version. Neither is checked by
+// validateCatalog: a bad note must not block installs, so it is skipped here.
+//   { "version": "1.0.16", "releaseNotes": {...}, "changelog": { "1.0.16": {...}, "1.0.15": {...} } }
+
+// { lang: non-empty text } or null. A bare string (allowed by older tools)
+// counts as English.
+function cleanNotes(value) {
+  if (typeof value === 'string') return value.trim() ? { en: value } : null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const [lang, text] of Object.entries(value)) {
+    if (/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(lang) && typeof text === 'string' && text.trim()) out[lang] = text;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function changelogOf(entry) {
+  const log = entry && entry.changelog;
+  return log && typeof log === 'object' && !Array.isArray(log) ? log : null;
+}
+
+// The notes of one version: changelog[version]; for the headline version
+// only, the older releaseNotes; otherwise null. Never another version's notes.
+function notesFor(entry, version, headline = entry && (entry.latestVersion || entry.version)) {
+  if (!entry || !isValid(version)) return null;
+  const log = changelogOf(entry);
+  const own = log && Object.prototype.hasOwnProperty.call(log, version) ? cleanNotes(log[version]) : null;
+  if (own) return own;
+  return version === headline ? cleanNotes(entry.releaseNotes) : null;
+}
+
+// Problems a release tool must not publish (the app only skips them).
+function changelogProblems(entry) {
+  if (!entry || entry.changelog === undefined) return [];
+  const log = changelogOf(entry);
+  if (!log) return ['changelog must be an object of version -> notes'];
+  const problems = [];
+  for (const [version, notes] of Object.entries(log)) {
+    if (!isValid(version)) problems.push(`changelog key ${JSON.stringify(version)} is not a version`);
+    else if (!isLocalized(notes) || !cleanNotes(notes)) problems.push(`changelog ${version} has no valid notes`);
+  }
+  return problems;
+}
+
 // A platform build may lag behind or lead the plug-in's headline version.
 const buildVersion = (plugin, build) => (build && build.version) || plugin.version;
 
@@ -203,5 +249,5 @@ function isManagerTooOld(plugin, managerVersion, build) {
 module.exports = {
   CatalogError, COMPONENT_TYPES, PLATFORMS,
   isSafeRelativePath, isSafeName, catalogEntries, verifySignature, validateCatalog, parseCatalog, isManagerTooOld, buildVersion,
-  makeCatalogBundle, readCatalogBundle, bundleUrlFor,
+  makeCatalogBundle, readCatalogBundle, bundleUrlFor, cleanNotes, notesFor, changelogProblems,
 };

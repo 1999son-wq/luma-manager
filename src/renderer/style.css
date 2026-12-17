@@ -187,3 +187,20 @@ dialog { max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow
   .card { padding: 12px; }
   .versions-list { min-width: 0; }
 }
+
+/* Version notes remain readable independently of install availability. */
+.changelog { margin-top: 10px; min-width: 0; }
+.changelog summary { color: var(--text); cursor: pointer; }
+.changelog-body { margin-top: 8px; max-height: 240px; overflow-y: auto; overflow-wrap: anywhere; min-width: 0; }
+.changelog-body > strong { display: block; font-size: 13px; }
+.note-language { display: inline-block; margin-top: 6px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; color: #c5c8cf; }
+.cached-notes { display: block; }
+.since-installed { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; }
+.versions-list li { display: block; min-width: 0; }
+.version-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+#versions-dialog { width: min(520px, calc(100vw - 48px)); }
+summary:focus-visible, .changelog-body:focus-visible { outline: 2px solid #91baff; outline-offset: 3px; }
+
+.changelog-group > .changelog-body { max-height: none; overflow: visible; margin-bottom: 14px; }
+
+.changelog > button.link { color: var(--muted); font-size: 12px; }

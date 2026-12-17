@@ -3,6 +3,13 @@
 // localized in the catalog itself as {"ko": ..., "en": ..., "ja": ...}.
 window.LUMA_STRINGS = {
   ko: {
+    changelog: '변경 내역',
+    allVersions: '모든 버전 보기',
+    sinceInstalled: '설치된 버전 이후',
+    missingNotes: '이 버전의 변경 내역이 없습니다.',
+    availableOnly: '현재 제공되는 버전만 표시합니다.',
+    cached: '저장된 목록 기준',
+
     refresh: '새로고침', updateAll: '모두 업데이트', updateAllCount: '모두 업데이트 ({n})',
     aeTargets: '설치할 After Effects', noAe: 'After Effects를 찾지 못했습니다. 다른 위치에 설치했다면 직접 폴더를 지정할까요?',
     pickAeButton: '폴더 지정', pickAeMore: '+ 폴더 직접 지정', pickAeTitle: 'After Effects 폴더를 선택하세요 (예: Adobe After Effects 2025)',
@@ -80,6 +87,13 @@ window.LUMA_STRINGS = {
     },
   },
   en: {
+    changelog: 'Changes',
+    allVersions: 'View all versions',
+    sinceInstalled: 'Since your installed version',
+    missingNotes: 'No changes listed for this version.',
+    availableOnly: 'Only currently available versions are shown.',
+    cached: 'From the saved catalog',
+
     refresh: 'Refresh', updateAll: 'Update all', updateAllCount: 'Update all ({n})',
     aeTargets: 'Install into After Effects', noAe: 'No After Effects installation found. If it is installed somewhere else, choose its folder?',
     pickAeButton: 'Choose folder', pickAeMore: '+ Choose a folder', pickAeTitle: 'Choose the After Effects folder (e.g. Adobe After Effects 2025)',
@@ -157,6 +171,13 @@ window.LUMA_STRINGS = {
     },
   },
   ja: {
+    changelog: '変更内容',
+    allVersions: 'すべてのバージョンを表示',
+    sinceInstalled: 'インストール済みバージョン以降',
+    missingNotes: 'このバージョンの変更内容はありません。',
+    availableOnly: '現在提供されているバージョンのみ表示します。',
+    cached: '保存済みカタログの内容',
+
     refresh: '更新', updateAll: 'すべてアップデート', updateAllCount: 'すべてアップデート ({n})',
     aeTargets: 'インストール先の After Effects', noAe: 'After Effects が見つかりません。別の場所にインストールした場合はフォルダを指定しますか？',
     pickAeButton: 'フォルダを指定', pickAeMore: '+ フォルダを指定', pickAeTitle: 'After Effects のフォルダを選択してください（例: Adobe After Effects 2025）',

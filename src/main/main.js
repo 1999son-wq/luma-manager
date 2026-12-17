@@ -35,6 +35,13 @@ if (!app.requestSingleInstanceLock()) {
 const host = !app.isPackaged && process.env.LUMA_FAKE_ROOT
   ? createHost({ platform: process.env.LUMA_FAKE_PLATFORM || 'darwin', home: '/Users/dev', root: process.env.LUMA_FAKE_ROOT })
   : createHost();
+// Development only, with LUMA_FAKE_ROOT: LUMA_FAKE_AE_RUNNING=0 or 1 replaces
+// the real process check, so the e2e test does not depend on whether After
+// Effects happens to be open on this computer.
+if (!app.isPackaged && process.env.LUMA_FAKE_ROOT && ['0', '1'].includes(process.env.LUMA_FAKE_AE_RUNNING)) {
+  const running = process.env.LUMA_FAKE_AE_RUNNING === '1';
+  host.isAfterEffectsRunning = async () => running;
+}
 let window = null;
 let busy = false;
 let catalogLoadedAt = 0;

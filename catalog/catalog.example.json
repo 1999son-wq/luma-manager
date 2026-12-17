@@ -34,6 +34,13 @@
         "en": "Faster partial renders: matching requests reuse one full spatial render.",
         "ja": "部分レンダリングの高速化：同じフレームの空間エフェクト結果を再利用します。"
       },
+      "changelog": {
+        "1.0.13": {
+          "ko": "부분 렌더 속도 향상: 같은 프레임의 공간 효과 결과를 재사용합니다.",
+          "en": "Faster partial renders: matching requests reuse one full spatial render.",
+          "ja": "部分レンダリングの高速化：同じフレームの空間エフェクト結果を再利用します。"
+        }
+      },
       "platforms": {
         "mac": {
           "version": "1.0.13",

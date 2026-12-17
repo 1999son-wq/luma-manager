@@ -110,11 +110,27 @@ NODE=~/.local/node-v26.15.0-darwin-arm64/bin/node
 # 플러그인 (이미 카탈로그에 있는 것)
 $NODE tools/release.mjs plugin --id luma-cel-smear --version 0.3.7 \
   --mac ../luma-packages/LUMACelSmear-mac-0.3.7.zip --win ../luma-packages/LUMACelSmear-win-0.3.7.zip \
-  --notes-ko "변경 내용" --notes-en "What changed"
+  --notes-ko "변경 내용" --notes-en "What changed" --notes-ja "変更内容"
 
-# LUMA Manager (package.json 버전을 올린 PR 을 merge 하고 빌드가 끝난 뒤)
-$NODE tools/release.mjs manager --version 0.1.6 --notes-ko "변경 내용" --notes-en "What changed"
+# LUMA Manager (package.json 버전을 올린 PR 을 merge 하고 빌드가 끝난 뒤).
+# 노트는 tools/release-notes.json 의 "manager" -> 버전에서 읽습니다.
+$NODE tools/release.mjs manager --version 0.3.0
+
+# 배포 전에 노트만 확인 (아무것도 바꾸지 않음)
+$NODE tools/release.mjs notes --id luma-color --version 1.0.17
 ```
+
+### 릴리스 노트 (0.3.0부터)
+
+매니저는 카드와 "다른 버전" 창, 매니저 업데이트 안내에서 **버전마다** 변경 내역을 보여 줍니다. 그래서 배포 도구가 버전과 노트를 짝지어 지킵니다.
+
+- **어디에 적나**: 매니저와 Toolkit(`mykit`) 등은 `tools/release-notes.json`(`{ "<id 또는 manager>": { "<버전>": { ko, en, ja } } }`), Color·Particles는 각 저장소의 `packaging/release-notes.json`(`{ "<버전>": { ko, en, ja } }`). 명령줄 `--notes-ko/en/ja`가 있으면 그것이 먼저이고, 빠진 언어만 파일에서 채웁니다. 두 파일이 같은 버전을 다르게 적었으면 멈춥니다.
+- **멈추는 경우(업로드 전)**: 그 버전 노트가 없음, ko·en·ja 중 하나라도 없음, 어느 언어든 직전 버전 노트와 글자가 같음(0.2.3이 0.2.2 노트로 나간 사고). 같은 내용이 정말 맞으면 `--allow-same-notes`를 붙이면 한 번 더 묻습니다(`--yes`로는 넘어가지 않음).
+- **배포 전 확인**: `plugin`/`manager`는 업로드 전에 플러그인·버전·플랫폼·직전 버전·세 언어 전문·각 언어의 출처를 보여 주고 확인을 묻습니다. `release-all.sh`는 시작할 때 할 일마다 `release.mjs notes`로 같은 확인을 합니다.
+- **카탈로그**: 항목(플러그인·앱·`manager`)마다 `changelog`(`{ "<버전>": { ko, en, ja } }`)에 지금 제공하는 버전(현재 + `previous`)의 노트를 둡니다. 배포할 때 새 버전 노트를 넣고, 더 이상 제공하지 않는 버전은 빼고, 위 노트 파일에 있는 이전 버전 노트를 채웁니다(카탈로그에 있는 것은 덮어쓰지 않음). `releaseNotes`는 0.2.x 이하 매니저용으로 남기고 항상 최신(헤드라인) 버전 노트와 같게 씁니다. schema는 1 그대로이고 구버전 매니저는 `changelog`를 무시합니다.
+- **매니저가 보여 주는 규칙**: `changelog[버전]` → 없고 그 버전이 최신이면 `releaseNotes` → 없으면 "이 버전의 변경 내역이 없습니다". 다른 버전의 노트로 채우지 않습니다. 잘못된 `changelog` 값은 그 값만 무시하고 카탈로그는 받아들입니다.
+- **과거 노트**: luma-releases의 catalog.json 기록에서 확인되는 것만 `tools/release-notes.json`에 옮겼습니다(그 버전이 처음 나온 카탈로그의 노트이고, 직전 버전 노트와 같지 않은 것만). 매니저 0.1.7·0.1.8·0.2.1은 직전 버전 노트가 그대로 남아 있어 넣지 않았고, Cel Smear·Render Manager·Text Fill 1.8.0·Particles 0.1.0은 기록이 없습니다.
+- `node tools/catalog.mjs changelog --catalog ../luma-releases/catalog.json`: 배포 없이 노트 파일에서 `changelog`만 채웁니다(serial +1, 그다음 `sign`). `catalog.mjs verify`는 `releaseNotes`와 최신 버전 `changelog`가 다르면 실패하고, 최신 버전 노트 없음·인접 버전 노트 같음은 경고만 합니다.
 
 구성 요소가 바뀌는 릴리스(예: LUMA Toolkit을 ScriptUI 패널에서 서명된 CEP 패널로)에는 `--components`로 새 목록(JSON 배열)을, `--min-manager`로 그 패키지를 설치할 수 있는 가장 오래된 매니저 버전을 줍니다. 업데이트할 때 매니저는 새 목록에 없는 이전 파일(예: ScriptUI 패널)을 지웁니다. Mac과 Windows의 구성 요소 이름이 다르면(예: `LUMA Color.plugin`과 `LUMAColor.aex`) 파일에 `{"mac": [...], "win": [...]}`처럼 플랫폼별 목록을 줍니다. LUMA Color(`packaging/components.json`)와 LUMA Particles(`packaging/components.json`)가 이 형식을 씁니다.
 
@@ -144,7 +160,7 @@ $NODE tools/release.mjs repair-previous --dry-run
 3. **한 번** 진행 여부(`y`), 카탈로그 서명 키 비밀번호, ZXP 인증서 비밀번호를 묻습니다. 그다음에는 묻지 않습니다(각 단계를 `--yes`로 실행).
 4. 차례로 배포합니다. 중간에 멈추면 원인을 고치고 다시 실행하세요. 끝난 단계는 건너뛰고 이어서 합니다.
 
-빌드·서명 경로는 `~/.luma-release.env`(luma-color README 참고)에서 읽습니다. 릴리스 노트는 매니저와 Toolkit은 `tools/release-notes.json`, Color와 Particles는 각 저장소의 `packaging/release-notes.json`에 버전별로 적습니다. 노트가 없으면 아무것도 올리기 전에 멈춥니다.
+빌드·서명 경로는 `~/.luma-release.env`(luma-color README 참고)에서 읽습니다. 릴리스 노트는 매니저와 Toolkit은 `tools/release-notes.json`, Color와 Particles는 각 저장소의 `packaging/release-notes.json`에 버전별로 ko·en·ja를 적습니다. 시작할 때 할 일마다 노트를 보여 주고, 없거나 언어가 빠졌거나 직전 버전과 같으면 아무것도 올리기 전에 멈춥니다(위 "릴리스 노트").
 
 스크립트가 하는 일:
 1. `../luma-releases`를 GitHub 최신 상태로 맞춥니다. 커밋 안 된 변경이 있으면 멈춥니다.
@@ -171,9 +187,10 @@ $NODE tools/release.mjs repair-previous --dry-run
      --plugin luma-color --platform mac --version 1.0.14 \
      --zip dist/LUMAColor-AE2024-mac-1.0.14.zip \
      --url https://github.com/1999son-wq/luma-releases/releases/download/luma-color-1.0.14/LUMAColor-AE2024-mac-1.0.14.zip \
-     --notes-ko "부분 렌더 속도 향상" --notes-en "Faster partial renders"
+     --notes-ko "부분 렌더 속도 향상" --notes-en "Faster partial renders" --notes-ja "部分レンダリングの高速化"
    node tools/catalog.mjs sign --catalog ../luma-releases/catalog.json
    ```
+   노트는 ko·en·ja 세 언어가 모두 있어야 하고 직전 버전 노트와 같으면 멈춥니다(위 "릴리스 노트"). 노트 없이 기록하려면 `--no-notes`(이때 예전 버전의 `releaseNotes`를 남기지 않고 지웁니다).
    `add` 명령은 ZIP을 검사하고, 카탈로그에 적힌 구성 요소(`LUMA Color.plugin`, `LUMAColorPanel` 등)가 다 들어 있는지 확인한 뒤 크기·해시·버전을 기록합니다. Mac과 Windows 버전은 따로 올릴 수 있습니다.
 4. `catalog.json`과 `catalog.json.sig`를 커밋하고 푸시합니다. 고객이 앱을 열거나 새로고침하면 업데이트가 표시됩니다.
 
@@ -192,9 +209,11 @@ $NODE tools/release.mjs repair-previous --dry-run
 4. 카탈로그에 등록하고 서명합니다.
    ```bash
    node tools/catalog.mjs manager --catalog ../luma-releases/catalog.json --platform mac --version 0.2.0 \
-     --file LUMA-Manager-0.2.0-mac.zip --url https://github.com/1999son-wq/luma-releases/releases/download/manager-0.2.0/LUMA-Manager-0.2.0-mac.zip
+     --file LUMA-Manager-0.2.0-mac.zip --url https://github.com/1999son-wq/luma-releases/releases/download/manager-0.2.0/LUMA-Manager-0.2.0-mac.zip \
+     --notes-ko "..." --notes-en "..." --notes-ja "..."
    node tools/catalog.mjs manager --catalog ../luma-releases/catalog.json --platform win --version 0.2.0 \
-     --file LUMA-Manager-Setup-0.2.0.exe --url https://github.com/1999son-wq/luma-releases/releases/download/manager-0.2.0/LUMA-Manager-Setup-0.2.0.exe
+     --file LUMA-Manager-Setup-0.2.0.exe --url https://github.com/1999son-wq/luma-releases/releases/download/manager-0.2.0/LUMA-Manager-Setup-0.2.0.exe \
+     --notes-ko "..." --notes-en "..." --notes-ja "..."
    node tools/catalog.mjs sign --catalog ../luma-releases/catalog.json
    ```
 
@@ -213,6 +232,7 @@ LUMA_CATALOG_URL=file:///path/catalog.json LUMA_ALLOW_UNSIGNED_CATALOG=1 npm sta
 개발 모드(`npm start`)에서만 다음 기능이 동작합니다.
 - 서명 없는 카탈로그와 `file://` URL을 허용합니다.
 - `LUMA_FAKE_ROOT=<폴더>`를 주면 가짜 macOS 폴더 구조에 설치합니다.
+- `LUMA_FAKE_AE_RUNNING=0` 또는 `1`(`LUMA_FAKE_ROOT`와 함께): After Effects 실행 여부를 실제 프로세스 대신 이 값으로 정합니다. e2e 가 이 컴퓨터에서 AE 가 켜져 있는지에 따라 달라지지 않게 합니다.
 
 패키징된 앱에서는 이 기능들이 모두 꺼집니다.
 
@@ -236,6 +256,13 @@ main에 들어온 `package.json` 버전에 아직 `v<버전>` 태그가 없으�
 - Windows: `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`. 무료로는 매니저를 오픈소스로 공개하고 SignPath Foundation에 신청하는 방법이 있습니다.
 
 ## 변경 내역
+
+### 0.3.0
+- 버전별 변경 내역: 카드의 "변경 내역", "다른 버전" 창의 버전마다, 매니저 업데이트 안내에 노트를 보여 줍니다. 설치한 버전 이후 버전만 모아 볼 수 있고, 노트가 없는 버전은 "변경 내역이 없습니다"로 표시합니다(다른 버전 노트로 채우지 않음). ko/en/ja, 없는 언어는 영어 → 있는 언어 순.
+- 카탈로그 `changelog`(항목마다 버전 → 노트). schema 1 그대로, 구버전 매니저는 무시하고 `releaseNotes`를 씁니다.
+- 배포 도구: 매니저·플러그인 모두 새 버전 노트 ko/en/ja 필수, 직전 버전 노트 재사용 차단(`--allow-same-notes`), 업로드 전 노트 확인, `release.mjs notes`, `catalog.mjs changelog`, `verify`의 노트 점검. 플러그인 릴리스도 노트 파일을 읽습니다(전에는 매니저만).
+- `catalog.mjs sign --offline`이 맨 끝에 올 때 무시되던 문제를 고쳤습니다.
+- 개발: `LUMA_FAKE_ROOT`와 함께 `LUMA_FAKE_AE_RUNNING=0|1`로 After Effects 실행 여부를 고정할 수 있습니다(e2e).
 
 ### 0.2.3
 - Mac: Adobe 기본 권한(`root:admin 775`)의 AE 폴더에 네이티브 플러그인을 설치할 수 있습니다. 0.2.2는 이 폴더를 거부해 "안전 검사에 걸려 관리자 단계가 실행되지 않았습니다"가 났습니다. 정책과 한계는 아래 "보안 설계" 참고.
