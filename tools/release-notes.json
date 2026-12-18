@@ -47,10 +47,10 @@
     }
   },
   "mykit": {
-    "0.4.2": {
-      "ko": "컴포지션 크기를 바꿀 때 지원하는 LUMA 이펙트의 픽셀 값과 키프레임도 같은 비율로 맞춥니다. 기본 켜짐 옵션과 보정·확인 필요 개수를 추가했습니다. 모르는 버전이나 자동 보정할 수 없는 값은 확인이 필요한 이유를 표시합니다. 리프레임은 원본 이펙트 값을 유지합니다.",
-      "en": "When resizing compositions, supported LUMA pixel values and keyframes scale with them. Adds an option enabled by default and counts of adjusted effects and effects needing review. Unknown versions and values that cannot be adjusted automatically show a reason for review. Reframing preserves source effect values.",
-      "ja": "コンポジションのサイズ変更時に、対応する LUMA エフェクトのピクセル値とキーフレームも同じ倍率で調整します。既定でオンのオプションと、調整数・要確認数を追加しました。不明なバージョンや自動調整できない値は確認理由を表示します。リフレームでは元のエフェクト値を維持します。"
+    "0.5.0": {
+      "ko": "AE를 새로 켠 뒤 패널이 'MyKit is undefined' 오류로 열리지 않던 문제와, 좁게 도킹한 패널에서 오른쪽이 잘리던 문제를 고쳤습니다. Graph 핸들 드래그가 끊기던 문제를 보완하고 Resizer 버튼 크기를 통일했습니다. Physics: Cel Smear 자동 적용, 충돌 마커, 충돌 순간 강조를 추가했습니다. Resizer: 컴포지션 크기를 바꿀 때 지원하는 LUMA 이펙트의 픽셀 값과 키프레임도 같은 비율로 맞춥니다. 기본 켜짐 옵션과 보정·확인 필요 개수를 추가했습니다. 모르는 버전이나 자동 보정할 수 없는 값은 확인이 필요한 이유를 표시합니다. 리프레임은 원본 이펙트 값을 유지합니다.",
+      "en": "Fixed the panel failing to open with 'MyKit is undefined' after restarting After Effects, and its right edge being cut off when docked narrow. Graph handle dragging no longer drops, and Resizer buttons share one size. Physics: automatic Cel Smear, collision markers and a hit boost. Resizer: When resizing compositions, supported LUMA pixel values and keyframes scale with them. Adds an option enabled by default and counts of adjusted effects and effects needing review. Unknown versions and values that cannot be adjusted automatically show a reason for review. Reframing preserves source effect values.",
+      "ja": "After Effects の再起動後にパネルが「MyKit is undefined」で開かない問題と、狭くドッキングしたときに右端が切れる問題を修正しました。Graph のハンドルドラッグが途切れる問題を改善し、Resizer のボタンサイズを統一しました。Physics: Cel Smear の自動適用、衝突マーカー、衝突時の強調を追加しました。Resizer: コンポジションのサイズ変更時に、対応する LUMA エフェクトのピクセル値とキーフレームも同じ倍率で調整します。既定でオンのオプションと、調整数・要確認数を追加しました。不明なバージョンや自動調整できない値は確認理由を表示します。リフレームでは元のエフェクト値を維持します。"
     },
     "0.4.1": {
       "ko": "Resizer 1.7.0: 임의 배율·픽셀 목표 및 비율 리프레임, Fit/Fill, 앵커·오프셋·안전 가이드를 Toolkit 패널에서 사용합니다.",
