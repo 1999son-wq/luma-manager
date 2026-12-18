@@ -116,7 +116,8 @@ async function main() {
   await page.waitForFunction(() => document.activeElement?.dataset.focusKey === 'versions:luma-color');
   for (const lang of ['en', 'ja']) {
     await setLanguage(lang);
-    assert.equal(await changes.locator('.note-language').textContent(), lang === 'en' ? 'English' : '日本語');
+    // The cards re-render after the language change; wait instead of reading at once.
+    await changes.locator('.note-language', { hasText: lang === 'en' ? 'English' : '日本語' }).waitFor();
     await shot(`notes-${lang}`);
   }
   await page.setViewportSize({ width: 540, height: 760 });
