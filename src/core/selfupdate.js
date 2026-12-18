@@ -11,6 +11,7 @@
 const fsp = require('node:fs/promises');
 const crypto = require('node:crypto');
 const { compare } = require('./version');
+const { notesFor } = require('./catalog');
 const { download } = require('./download');
 const { listEntries, checkEntries } = require('./zip');
 
@@ -24,7 +25,8 @@ function availableUpdate(catalog, currentVersion, platformKey) {
   const manager = catalog && catalog.manager;
   const build = manager && manager.platforms && manager.platforms[platformKey];
   if (!build || compare(build.version, currentVersion) <= 0) return null;
-  return { version: build.version, size: build.size, releaseNotes: manager.releaseNotes || null };
+  // releaseNotes: as before (older screens); notes: this version's own (0.3.0+).
+  return { version: build.version, size: build.size, releaseNotes: manager.releaseNotes || null, notes: notesFor(manager, build.version, manager.latestVersion) };
 }
 
 // The running .app, or a reason it cannot be replaced in place.

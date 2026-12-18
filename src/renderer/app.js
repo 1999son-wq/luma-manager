@@ -10,7 +10,6 @@
     language: null,
     progress: {},       // plug-in id -> { phase, received, total }
     working: null,      // plug-in id being changed
-    openNotes: new Set(),
     openFiles: new Set(),
     errorDetails: false,
     cepConsent: false,
@@ -25,6 +24,46 @@
   const t = () => STRINGS[ui.language] || STRINGS.en;
   const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_m, key) => (values[key] ?? ''));
   const local = (value) => (value == null ? '' : typeof value === 'string' ? value : value[ui.language] || value.en || Object.values(value)[0] || '');
+
+  const noteState = new Map();
+  const sinceInstalled = new Set();
+  const languageNames = { ko: '한국어', en: 'English', ja: '日本語' };
+  const cachedCatalog = () => ['cache', 'cache-current'].includes(ui.status.catalogStatus?.source);
+  function noteBody(notes, title) {
+    const entries = Object.entries(notes || {}).filter(([, text]) => typeof text === 'string' && text.trim());
+    const chosen = entries.find(([lang]) => lang === ui.language) || entries.find(([lang]) => lang === 'en') || entries[0];
+    return el('div', { class: 'changelog-body', tabindex: '0' },
+      el('strong', {}, title),
+      cachedCatalog() ? el('span', { class: 'note cached-notes' }, t().cached) : null,
+      chosen ? el('span', { class: 'note-language', lang: chosen[0] }, languageNames[chosen[0]] || chosen[0]) : null,
+      el('p', { class: 'notes', lang: chosen?.[0] }, chosen ? chosen[1] : t().missingNotes));
+  }
+  function noteDetails(key, notes, title, defaultOpen = false) {
+    const node = el('details', { class: 'changelog', 'data-note-key': key,
+      open: noteState.has(key) ? noteState.get(key) : defaultOpen,
+      ontoggle: e => { if (e.target.isConnected) noteState.set(key, e.target.open); },
+    }, el('summary', { 'data-focus-key': key }, t().changelog), noteBody(notes, title));
+    node.querySelector('.changelog-body').dataset.focusKey = key + ':body';
+    return node;
+  }
+  // Replacing status DOM must not move keyboard focus or reset note scrolling.
+  function preserveView(run) {
+    const focus = document.activeElement?.getAttribute('data-focus-key');
+    const scrolls = [...document.querySelectorAll('[data-note-key]')].map(node => {
+      noteState.set(node.dataset.noteKey, node.open);
+      return [node.dataset.noteKey, node.querySelector('.changelog-body')?.scrollTop || 0];
+    });
+    const y = window.scrollY;
+    const mainTop = document.querySelector('main').scrollTop;
+    run();
+    if (focus) [...document.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === focus)?.focus({ preventScroll: true });
+    for (const [key, top] of scrolls) {
+      const node = [...document.querySelectorAll('[data-note-key]')].find(n => n.dataset.noteKey === key);
+      if (node) node.querySelector('.changelog-body').scrollTop = top;
+    }
+    window.scrollTo(0, y);
+    document.querySelector('main').scrollTop = mainTop;
+  }
 
   function el(tag, attributes = {}, ...children) {
     const node = document.createElement(tag);
@@ -94,7 +133,7 @@
     const detected = ui.status.aeInstalls.map((ae) => ae.pluginDir);
     const saved = ui.status.settings.aeTargets;
     ui.selectedTargets = saved ? saved.filter((dir) => detected.includes(dir)) : detected;
-    render();
+    preserveView(render);
   }
 
   // ---------- actions ----------
@@ -142,24 +181,26 @@
 
   // "Other versions": every version the signed catalog still offers.
   function openVersions(plugin) {
+    ui.versionsPlugin = plugin.id;
+    if (!$('versions-dialog').open) ui.versionsTrigger = document.activeElement?.dataset.focusKey;
     $('versions-title').textContent = fill(t().otherVersionsTitle, { name: local(plugin.name) });
-    $('versions-note').textContent = t().otherVersionsNote;
+    $('versions-note').textContent = t().availableOnly;
     $('versions-close').textContent = t().license.close;
     const blocked = Boolean(ui.working) || (ui.status.aeRunning && plugin.touchesAe !== false);
     $('versions-list').replaceChildren(...plugin.versions.map((v, index) => {
       const installed = v.version === plugin.installedVersion;
       return el('li', {},
-        el('span', {}, el('b', {}, v.version),
+        el('div', { class: 'version-row' }, el('span', {}, el('b', {}, v.version),
           index === 0 ? el('span', { class: 'tag' }, t().versionLatest) : null,
           installed ? el('span', { class: 'tag installed' }, t().versionInstalled) : null,
           v.size ? el('span', { class: 'muted' }, v.size < 1e6 ? ` ${Math.max(1, Math.round(v.size / 1e3))} KB` : ` ${(v.size / 1e6).toFixed(1)} MB`) : null),
-        el('button', { type: 'button', class: index === 0 ? 'primary' : 'ghost', disabled: blocked || installed, onclick: (event) => {
+        el('button', { type: 'button', class: index === 0 ? 'primary' : 'ghost', 'data-focus-key': `install:${plugin.id}:${v.version}`, disabled: blocked || installed, onclick: (event) => {
           event.preventDefault();
           $('versions-dialog').close();
           runInstall(plugin, plugin.installedVersion ? undefined : ui.selectedTargets, index === 0 ? undefined : v.version);
-        } }, t().installThis));
+        } }, t().installThis)), noteDetails(`version:${plugin.id}:${v.version}`, v.notes, v.version, index === 0));
     }));
-    $('versions-dialog').showModal();
+    if (!$('versions-dialog').open) $('versions-dialog').showModal();
   }
 
   async function runUninstall(plugin) {
@@ -264,9 +305,9 @@
         action = el('button', { class: 'link', type: 'button', onclick: () => api.open(latest.downloadUrl) }, t().download);
       }
       const message = update.blocked === 'MOVE_TO_APPLICATIONS' ? `${text}\n${t().moveToApplications}` : text;
-      box.append(banner('info', message, action));
+      box.append(banner('info', el('div', { class: 'banner-content' }, el('span', {}, message), noteDetails(`manager:${update.version}`, update.notes, `Manager ${update.version}`)), action));
     } else if (latest && compareVersions(latest.latestVersion, s.managerVersion) > 0) {
-      box.append(banner('info', fill(t().managerUpdate, { v: latest.latestVersion }),
+      box.append(banner('info', el('div', { class: 'banner-content' }, el('span', {}, fill(t().managerUpdate, { v: latest.latestVersion })), noteDetails(`manager:${latest.latestVersion}`, s.latestManagerNotes, `Manager ${latest.latestVersion}`)),
         latest.downloadUrl ? el('button', { class: 'link', type: 'button', onclick: () => api.open(latest.downloadUrl) }, t().download) : null));
     }
   }
@@ -391,12 +432,22 @@
         el('span', {}, `${t().installed} `, el('b', {}, plugin.installedVersion || (plugin.externalVersion === 'unknown' ? t().unknownVersion : plugin.externalVersion) || '—')),
         plugin.latestVersion ? el('span', {}, `${t().latest} `, el('b', {}, plugin.latestVersion)) : null,
         plugin.versions && plugin.versions.length > 1 && !['manager-too-old', 'unavailable', 'orphaned'].includes(plugin.status)
-          ? el('button', { type: 'button', class: 'link other-versions', onclick: () => openVersions(plugin) }, t().otherVersions) : null);
-      const notes = local(plugin.releaseNotes);
-      const details = notes ? el('details', {
-        open: ui.openNotes.has(plugin.id),
-        ontoggle: (event) => { if (event.target.open) ui.openNotes.add(plugin.id); else ui.openNotes.delete(plugin.id); },
-      }, el('summary', {}, t().releaseNotes), el('p', { class: 'notes' }, notes)) : null;
+          ? el('button', { type: 'button', class: 'link other-versions', 'data-focus-key': `versions:${plugin.id}`, onclick: () => openVersions(plugin) }, t().otherVersions) : null);
+      const offered = plugin.versions || [];
+      const latest = offered[0];
+      const canFilter = offered.some(v => v.installed) && offered.filter(v => v.newer).length > 1;
+      const showSince = canFilter && sinceInstalled.has(plugin.id);
+      const details = latest ? noteDetails(`card:${plugin.id}`, latest.notes,
+        `${t().latest} ${latest.version}`) : null;
+      if (details) {
+        if (canFilter) details.append(el('label', { class: 'since-installed' },
+          el('input', { type: 'checkbox', checked: showSince, 'data-focus-key': `since:${plugin.id}`,
+            onchange: e => { if (e.target.checked) sinceInstalled.add(plugin.id); else sinceInstalled.delete(plugin.id); preserveView(renderPlugins); } }), t().sinceInstalled));
+        if (showSince) details.querySelector('.changelog-body').replaceWith(
+          el('div', { class: 'changelog-body changelog-group', tabindex: '0', 'data-focus-key': `card:${plugin.id}:body` }, offered.filter(v => v.newer).map(v => { const body = noteBody(v.notes, v.version); body.removeAttribute('tabindex'); return body; })));
+        details.append(el('p', { class: 'note' }, t().availableOnly),
+          el('button', { type: 'button', class: 'link', 'data-focus-key': `all:${plugin.id}`, onclick: () => openVersions(plugin) }, t().allVersions));
+      }
       let hint = null;
       if (plugin.status === 'external') hint = fill(t().externalNote, { v: plugin.externalVersion === 'unknown' ? '' : plugin.externalVersion });
       if (plugin.status === 'broken') hint = t().brokenNote;
@@ -435,6 +486,10 @@
     renderBanners();
     renderTargets();
     renderPlugins();
+    if ($('versions-dialog').open) {
+      const plugin = s.plugins.find(p => p.id === ui.versionsPlugin);
+      if (plugin?.versions) { const top = $('versions-dialog').scrollTop; openVersions(plugin); $('versions-dialog').scrollTop = top; }
+    }
     if (lic.status) renderLicense();
   }
 
@@ -697,7 +752,10 @@
   api.onProgress((progress) => {
     if (!ui.progress[progress.id]) return;
     ui.progress[progress.id] = progress;
-    if (progress.id === '__manager__') renderBanners(); else renderPlugins();
+    preserveView(() => { if (progress.id === '__manager__') renderBanners(); else renderPlugins(); });
+  });
+  $('versions-dialog').addEventListener('close', () => {
+    [...document.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === ui.versionsTrigger)?.focus({ preventScroll: true });
   });
   $('refresh').addEventListener('click', () => load(true));
   $('update-all').addEventListener('click', updateAll);
@@ -707,7 +765,7 @@
   $('language').addEventListener('change', async (event) => {
     ui.language = event.target.value;
     await api.saveSettings({ language: ui.language });
-    render();
+    preserveView(render);
     renderSettingsDialog();
   });
   // Pick up AE being opened/closed and new installs without a manual refresh.

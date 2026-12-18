@@ -4,8 +4,8 @@
 const fsp = require('node:fs/promises');
 const crypto = require('node:crypto');
 const { fileURLToPath } = require('node:url');
-const { parseCatalog, isManagerTooOld, buildVersion, catalogEntries, readCatalogBundle, bundleUrlFor } = require('./catalog');
-const { compare } = require('./version');
+const { parseCatalog, isManagerTooOld, buildVersion, catalogEntries, readCatalogBundle, bundleUrlFor, notesFor } = require('./catalog');
+const { compare, isValid } = require('./version');
 const { listEntries, checkEntries } = require('./zip');
 const { download } = require('./download');
 const { applyOps, rollback, pruneBackups, exists } = require('./ops');
@@ -335,7 +335,16 @@ function createManager({
         isApp: Boolean(build && build.components.some((c) => c.type === 'app')),
         size: build ? build.size : null,
         // Every version the user can pick ("other versions"), newest first.
-        versions: build ? [build, ...(build.previous || [])].filter((b) => !b.unsupported).map((b) => ({ version: buildVersion(plugin, b), size: b.size })) : [],
+        // notes (0.3.0+): that version's own changelog, never another's.
+        versions: build ? [build, ...(build.previous || [])].filter((b) => !b.unsupported).map((b, index) => {
+          const version = buildVersion(plugin, b);
+          const comparable = Boolean(installed) && isValid(installed.version) && isValid(version);
+          return {
+            version, size: b.size, notes: notesFor(plugin, version), latest: index === 0,
+            installed: comparable && compare(version, installed.version) === 0,
+            newer: comparable && compare(version, installed.version) > 0,
+          };
+        }) : [],
       };
       if (build) Object.assign(entry, await inspectComponents(build, aeInstalls, installed));
       if (!build) entry.status = 'unavailable';
@@ -363,6 +372,7 @@ function createManager({
       platform: host.key,
       managerVersion,
       latestManager: catalog && catalog.manager ? catalog.manager : null,
+      latestManagerNotes: catalog && catalog.manager ? notesFor(catalog.manager, catalog.manager.latestVersion) : null,
       catalogError,
       catalogNotice,
       catalogStatus: { ...catalogStatus, error: catalogStatus.error ? { ...catalogStatus.error } : null, retry: catalogStatus.retry ? { ...catalogStatus.retry } : null },

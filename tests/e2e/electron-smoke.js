@@ -23,13 +23,14 @@ async function colorPackage(dir, version) {
 function catalogFor(pkg, version, textFill, app) {
   return {
     schema: 1,
-    manager: { latestVersion: '0.2.0', downloadUrl: 'https://example.com/' },
+    manager: { latestVersion: '99.0.0', downloadUrl: 'https://example.com/', changelog: { '99.0.0': { ko: '매니저 버전별 변경 내역', en: 'Manager version notes', ja: 'Manager の変更内容' } } },
     plugins: [
       {
         id: 'luma-color', name: 'LUMA Color', version,
         description: { ko: '컬러 그레이딩 플러그인과 에디터 패널.', en: 'Color grading plug-in and editor panel.' },
         releaseNotes: { ko: `${version} 변경 사항`, en: `${version} changes` },
-        platforms: { mac: { url: pkg.url, sha256: pkg.sha256, size: pkg.size, root: `LUMAColor-mac-${version}`, components: [
+        changelog: { [version]: { ko: `${version} 변경 사항\n- <b>일반 텍스트</b>`, en: `${version} changes`, ja: `${version} の変更内容` } },
+        platforms: { mac: { previous: [{ version: '1.0.1', url: pkg.url, sha256: pkg.sha256, size: pkg.size, components: [{ type: 'ae-plugin', source: 'LUMA Color.plugin' }] }], url: pkg.url, sha256: pkg.sha256, size: pkg.size, root: `LUMAColor-mac-${version}`, components: [
           { type: 'ae-plugin', source: 'LUMA Color.plugin' },
           { type: 'cep-extension', source: 'LUMAColorPanel', versionProbe: { file: 'CSXS/manifest.xml', pattern: 'ExtensionBundleVersion="([^"]+)"' } },
         ] } },
@@ -68,8 +69,8 @@ async function main() {
 
   const app = await electron.launch({
     executablePath: require('electron'),
-    args: [path.join(__dirname, '..', '..'), '--no-sandbox'],
-    env: { ...process.env, LUMA_FAKE_ROOT: root, LUMA_CATALOG_URL: `file://${catalogFile}`, LUMA_ALLOW_UNSIGNED_CATALOG: '1', LANG: 'ko_KR.UTF-8' },
+    args: [path.join(__dirname, '..', '..'), '--no-sandbox', `--user-data-dir=${path.join(root, 'electron-profile')}`],
+    env: { ...process.env, LUMA_FAKE_AE_RUNNING: process.env.LUMA_E2E_AE_RUNNING || '0', LUMA_FAKE_ROOT: root, LUMA_CATALOG_URL: `file://${catalogFile}`, LUMA_ALLOW_UNSIGNED_CATALOG: '1', LANG: 'ko_KR.UTF-8' },
   });
   const page = await app.firstWindow();
   const errors = [];
@@ -93,6 +94,61 @@ async function main() {
   assert.equal(await card('Windows only sample').locator('.badge').textContent(), '이 OS 미지원');
   assert.equal(await page.locator('.chip').count(), 3);
   await shot('1-initial');
+  const changes = card('LUMA Color').locator('.changelog');
+  await changes.locator('summary').click();
+  assert.match(await changes.textContent(), /1.0.13/);
+  assert.equal(await changes.locator('.notes b').count(), 0);
+  await card('LUMA Text Fill').locator('.changelog summary').click();
+  assert.match(await card('LUMA Text Fill').locator('.notes').textContent(), /이 버전의 변경 내역이 없습니다/);
+  await page.locator('#banners .changelog summary').click();
+  assert.match(await page.locator('#banners .notes').textContent(), /매니저 버전별/);
+  await shot('notes-ko');
+  await card('LUMA Color').locator('.other-versions').click();
+  assert.equal(await page.locator('#versions-list details[open]').count(), 1);
+  await page.locator('#versions-list li').nth(1).locator('summary').click();
+  assert.match(await page.locator('#versions-list li').nth(1).locator('.notes').textContent(), /이 버전의 변경 내역이 없습니다/);
+  await page.locator('#versions-list li').nth(1).locator('summary').focus();
+  await page.waitForTimeout(8500);
+  assert.equal(await page.locator('#versions-list details[open]').count(), 2);
+  assert.equal(await page.locator('#versions-list li').nth(1).locator('summary').evaluate(n => n === document.activeElement), true);
+  await shot('notes-versions');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.dataset.focusKey === 'versions:luma-color');
+  for (const lang of ['en', 'ja']) {
+    await setLanguage(lang);
+    assert.equal(await changes.locator('.note-language').textContent(), lang === 'en' ? 'English' : '日本語');
+    await shot(`notes-${lang}`);
+  }
+  await page.setViewportSize({ width: 540, height: 760 });
+  await shot('notes-narrow');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.setViewportSize({ width: 880, height: 760 });
+  await setLanguage('ko');
+
+
+  if (process.env.LUMA_E2E_NOTES_ONLY === '1') {
+    assert.equal(await card('LUMA Color').getByRole('button', { name: '설치(교체)' }).isDisabled(), true);
+    const many = catalogFor(v13, '1.0.13', textFill, rm);
+    const current = many.plugins[0].platforms.mac;
+    current.previous = Array.from({ length: 20 }, (_, i) => ({ ...current, previous: undefined, version: `0.9.${20 - i}` }));
+    await fsp.writeFile(catalogFile, JSON.stringify(many));
+    await page.locator('#refresh').click();
+    await card('LUMA Color').locator('.other-versions').click();
+    await page.waitForFunction(() => document.querySelectorAll('#versions-list li').length === 21);
+    assert.equal(await page.locator('#versions-list .version-row button:not([disabled])').count(), 0);
+    await shot('notes-many-versions-ae-running');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#versions-dialog').open);
+    await fsp.unlink(catalogFile);
+    await page.locator('#refresh').click();
+    await changes.locator('.cached-notes').waitFor();
+    assert.match(await changes.locator('.cached-notes').textContent(), /저장된 목록 기준/);
+    await shot('notes-offline-cache');
+    await app.close();
+    assert.deepEqual(errors, []);
+    console.log('electron notes while AE running and offline: OK');
+    return;
+  }
 
   // Install only into AE 2025 and 2026.
   await page.locator('.chip', { hasText: '2024' }).locator('input').uncheck();
@@ -111,11 +167,40 @@ async function main() {
   assert.ok(fs.existsSync(plugin('2025')) && fs.existsSync(plugin('2026')));
   await shot('3-installed');
 
+  // Two newer builds: collect only versions after the installed one.
+  const history = catalogFor(v14, '1.0.15', textFill, rm);
+  const build = history.plugins[0].platforms.mac;
+  build.previous = [
+    { ...build, version: '1.0.14', previous: undefined },
+    { ...build, version: '1.0.13', previous: undefined },
+  ];
+  history.plugins[0].changelog['1.0.14'] = { en: 'Intermediate release in English' };
+  history.plugins[0].changelog['1.0.15'].ko += '\n' + '- 긴 변경 내역 줄\n'.repeat(40);
+  history.manager.platforms = { mac: { version: '99.0.0', url: v14.url, sha256: v14.sha256, size: v14.size } };
+  await fsp.writeFile(catalogFile, JSON.stringify(history));
+  await page.locator('#refresh').click();
+  await card('LUMA Color').locator('.since-installed input').check();
+  assert.match(await changes.textContent(), /Intermediate release in English/);
+  assert.equal(await changes.locator('.note-language').nth(1).textContent(), 'English');
+  assert.doesNotMatch(await changes.locator('.changelog-body').first().textContent(), /최신 1.0.13/);
+  await shot('notes-since-installed');
+  await card('LUMA Color').locator('.since-installed input').uncheck();
+  await changes.locator('.changelog-body').focus();
+  await changes.locator('.changelog-body').evaluate(n => { n.scrollTop = 150; });
+  await page.evaluate(() => { document.querySelector('main').scrollTop = 160; });
+  await page.waitForTimeout(8500);
+  assert.equal(await changes.locator('.changelog-body').evaluate(n => n.scrollTop), 150);
+  assert.equal(await page.locator('main').evaluate(n => n.scrollTop), 160);
+  assert.equal(await changes.locator('.changelog-body').evaluate(n => n === document.activeElement), true);
+  await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
+  await shot('notes-manager-update');
+
+
   // Publish 1.0.14 and update from the UI.
   await fsp.writeFile(catalogFile, JSON.stringify(catalogFor(v14, '1.0.14', textFill, rm)));
   await page.getByRole('button', { name: '새로고침' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.badge')].some((b) => b.textContent === '업데이트 있음'));
-  await card('LUMA Color').locator('details:not(.file-details) summary').click();
+  await card('LUMA Color').locator('.changelog summary').click();
   await shot('4-update-available');
   await card('LUMA Color').getByRole('button', { name: '업데이트' }).click();
   await card('LUMA Color').locator('.badge', { hasText: '최신 버전' }).waitFor();

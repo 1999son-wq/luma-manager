@@ -1,5 +1,10 @@
 {
   "manager": {
+    "0.3.0": {
+      "ko": "플러그인 카드와 \"다른 버전\" 창에서 버전마다 변경 내역을 볼 수 있습니다. 설치한 버전 이후에 바뀐 내용만 모아 볼 수 있고, LUMA Manager 업데이트 안내에도 변경 내역이 함께 나옵니다. 내역이 없는 버전은 \"변경 내역이 없습니다\"로 표시합니다.",
+      "en": "Each version now shows its own changes, on the plug-in card and in the \"Other versions\" window. You can list only what changed since your installed version, and the LUMA Manager update notice shows its changes too. Versions without notes say so.",
+      "ja": "プラグインカードと「他のバージョン」ウィンドウで、バージョンごとの変更内容を確認できます。インストール済みバージョン以降の変更だけをまとめて表示でき、LUMA Manager のアップデート案内にも変更内容が表示されます。変更内容のないバージョンはその旨を表示します。"
+    },
     "0.2.3": {
       "ko": "Mac에서 After Effects 폴더 권한(Adobe 기본값) 때문에 플러그인 설치가 막히던 문제를 고쳤습니다. 설치가 막히면 이유와 폴더를 알려 줍니다. 최신 목록을 한 번에 받아 배포 직후 서명 오류가 나지 않게 했고, 같은 플러그인이 다른 폴더에 또 있으면 알려 줍니다.",
       "en": "Fixed plug-in installs being refused on Mac because of the After Effects folder permissions Adobe sets by default. When an install is refused, the reason and folder are shown. The catalog now arrives in one file, so a release no longer causes signature errors, and copies of the same plug-in in other folders are pointed out.",
@@ -9,9 +14,44 @@
       "ko": "서명된 CEP 패널은 디버그 모드(PlayerDebugMode) 동의 없이 설치합니다. 서명 없는 패널이 남지 않으면 디버그 모드를 다시 끕니다.",
       "en": "Signed CEP panels install without asking to enable PlayerDebugMode, and it is turned off again once no unsigned panel is left.",
       "ja": "署名済みの CEP パネルは PlayerDebugMode の確認なしでインストールされます。未署名パネルがなくなると再びオフにします。"
+    },
+    "0.2.0": {
+      "ko": "라이선스 등록이 추가되었습니다",
+      "en": "Adds license registration",
+      "ja": "ライセンス登録を追加しました"
+    },
+    "0.1.6": {
+      "ko": "서명 키 백업 지원 (보안 강화)",
+      "en": "Supports a backup signing key (security)",
+      "ja": "署名キーのバックアップに対応（セキュリティ強化）"
+    },
+    "0.1.5": {
+      "ko": "오류가 나면 \"오류 정보 복사\" 버튼으로 문제 확인용 정보를 복사해 보낼 수 있습니다. 사용자 이름은 지워집니다.",
+      "en": "When something fails, \"Copy error info\" copies the details needed to look into it. Your user name is removed.",
+      "ja": "エラー時に「エラー情報をコピー」で調査用の情報をコピーして送れます。ユーザー名は削除されます。"
+    },
+    "0.1.4": {
+      "ko": "창 닫기·최소화 버튼을 앱 상단바에 통합하고, 새 LUMA Works 로고와 앱 아이콘을 적용했습니다. LUMA Cel Smear도 설치할 수 있습니다.",
+      "en": "Window controls now sit in the app's top bar, with the new LUMA Works logo and app icon. LUMA Cel Smear can be installed too.",
+      "ja": "ウィンドウの閉じる・最小化ボタンをアプリのトップバーに統合し、新しい LUMA Works ロゴとアプリアイコンを適用しました。LUMA Cel Smear もインストールできます。"
+    },
+    "0.1.3": {
+      "ko": "Windows에서 After Effects 플러그인 설치 시 관리자 권한을 제대로 요청합니다 (설치 오류 수정). Render Manager(별도 프로그램)도 설치할 수 있습니다.",
+      "en": "Windows: After Effects plug-in installs now ask for administrator rights correctly (fixes an install error). Render Manager (standalone app) can be installed too.",
+      "ja": "Windows で After Effects プラグインのインストール時に管理者権限を正しく要求するよう修正しました。Render Manager（単体アプリ）もインストールできます。"
+    },
+    "0.1.2": {
+      "ko": "Render Manager(별도 프로그램)를 설치할 수 있습니다. 설치된 프로그램은 바로 열 수 있습니다.",
+      "en": "Render Manager (standalone app) can now be installed and opened from LUMA Manager.",
+      "ja": "Render Manager（単体アプリ）をインストールして開けるようになりました。"
     }
   },
   "mykit": {
+    "0.5.0": {
+      "ko": "AE를 새로 켠 뒤 패널이 'MyKit is undefined' 오류로 열리지 않던 문제와, 좁게 도킹한 패널에서 오른쪽이 잘리던 문제를 고쳤습니다. Graph 핸들 드래그가 끊기던 문제를 보완하고 Resizer 버튼 크기를 통일했습니다. Physics: Cel Smear 자동 적용, 충돌 마커, 충돌 순간 강조를 추가했습니다. Resizer: 컴포지션 크기를 바꿀 때 지원하는 LUMA 이펙트의 픽셀 값과 키프레임도 같은 비율로 맞춥니다. 기본 켜짐 옵션과 보정·확인 필요 개수를 추가했습니다. 모르는 버전이나 자동 보정할 수 없는 값은 확인이 필요한 이유를 표시합니다. 리프레임은 원본 이펙트 값을 유지합니다.",
+      "en": "Fixed the panel failing to open with 'MyKit is undefined' after restarting After Effects, and its right edge being cut off when docked narrow. Graph handle dragging no longer drops, and Resizer buttons share one size. Physics: automatic Cel Smear, collision markers and a hit boost. Resizer: When resizing compositions, supported LUMA pixel values and keyframes scale with them. Adds an option enabled by default and counts of adjusted effects and effects needing review. Unknown versions and values that cannot be adjusted automatically show a reason for review. Reframing preserves source effect values.",
+      "ja": "After Effects の再起動後にパネルが「MyKit is undefined」で開かない問題と、狭くドッキングしたときに右端が切れる問題を修正しました。Graph のハンドルドラッグが途切れる問題を改善し、Resizer のボタンサイズを統一しました。Physics: Cel Smear の自動適用、衝突マーカー、衝突時の強調を追加しました。Resizer: コンポジションのサイズ変更時に、対応する LUMA エフェクトのピクセル値とキーフレームも同じ倍率で調整します。既定でオンのオプションと、調整数・要確認数を追加しました。不明なバージョンや自動調整できない値は確認理由を表示します。リフレームでは元のエフェクト値を維持します。"
+    },
     "0.4.1": {
       "ko": "Resizer 1.7.0: 임의 배율·픽셀 목표 및 비율 리프레임, Fit/Fill, 앵커·오프셋·안전 가이드를 Toolkit 패널에서 사용합니다.",
       "en": "Resizer 1.7.0 in Toolkit: arbitrary scale and pixel targets, aspect-ratio reframing, Fit/Fill, anchors, offsets and safe guides.",
@@ -21,6 +61,35 @@
       "ko": "LUMA Toolkit이 새 패널로 바뀌었습니다. 크기를 바꾸거나 타임라인 옆에 붙여 쓸 수 있고, 레이아웃 탭에 Resizer가 들어갔으며 그래프가 좋아졌습니다. 서명된 패널이라 디버그 모드가 필요 없습니다.",
       "en": "LUMA Toolkit is a new panel: resize it or dock it beside the timeline, Resizer in the Layout tab, and an improved graph. It is signed, so PlayerDebugMode is not needed.",
       "ja": "LUMA Toolkit が新しいパネルになりました。サイズ変更やタイムライン横へのドッキングができ、レイアウトタブに Resizer が入り、グラフが改善されました。署名済みなので PlayerDebugMode は不要です。"
+    },
+    "0.3.0": {
+      "ko": "새 패널: 만들기·애니메이트·그래프·정렬·시간·색 탭, 커브 그래프, 컬러 휠, 한/일/영 언어 설정. 패널은 Window > LUMA Toolkit.jsx 에 있습니다.",
+      "en": "New panel: Create, Animate, Graph, Layout, Time and Color tabs, a curve graph, a colour wheel and a language setting. Open it from Window > LUMA Toolkit.jsx.",
+      "ja": "新しいパネル：作成・アニメート・グラフ・整列・時間・カラーのタブ、カーブグラフ、カラーホイール、言語設定。Window > LUMA Toolkit.jsx から開きます。"
+    },
+    "0.2.0": {
+      "ko": "이름을 LUMA Toolkit으로 바꾸고 Windows를 지원합니다. 패널은 Window > LUMA Toolkit.jsx 에 있습니다.",
+      "en": "Renamed to LUMA Toolkit, now on Windows too. Open it from Window > LUMA Toolkit.jsx.",
+      "ja": "名前を LUMA Toolkit に変更し、Windows に対応しました。Window > LUMA Toolkit.jsx から開きます。"
+    }
+  },
+  "luma-color": {
+    "1.0.14": {
+      "ko": "버튼을 눌러도 파란색·흰색 테두리가 생기지 않습니다. 일부 합성에서 나던 \"unsupported frame size\" 오류와 Edge Softness 반경 문제를 고쳤습니다.",
+      "en": "No more blue/white focus box when clicking buttons. Fixed the \"unsupported frame size\" error in some compositions and the Edge Softness radius.",
+      "ja": "ボタンを押しても青・白の枠が出なくなりました。一部のコンポジションで出ていた \"unsupported frame size\" エラーと Edge Softness の半径を修正しました。"
+    },
+    "1.0.13": {
+      "ko": "새 효과 Dot Screen(하프톤·디더·픽셀화) 추가. 큰 컴포지션에서 AE가 \"unsupported frame size\" 오류를 내던 문제 수정.",
+      "en": "New Dot Screen effect (halftone, dither, pixelate). Fixed the \"unsupported frame size\" error in large compositions.",
+      "ja": "新エフェクト Dot Screen（ハーフトーン・ディザ・ピクセル化）を追加。大きなコンポジションで発生していた \"unsupported frame size\" エラーを修正。"
+    }
+  },
+  "luma-text-fill": {
+    "1.9.0": {
+      "ko": "채우기 진행 애니메이션(Fill Progress)을 추가했습니다. 진행도, 방향 5가지, 순서(한 번에·글자 순서·무작위), 겹침, 경계 부드러움을 키프레임으로 움직일 수 있습니다. 기본값(100%)에서는 이전과 결과가 같습니다.",
+      "en": "Added Fill Progress: animate progress, five directions, order (all at once, per glyph, random), overlap and edge softness. At the default 100% the output is unchanged.",
+      "ja": "塗りの進行アニメーション (Fill Progress) を追加しました。進行度、5 つの方向、順序 (一括・文字順・ランダム)、重なり、境界のぼかしをキーフレームで動かせます。既定値 (100%) では以前と同じ結果になります。"
     }
   }
 }

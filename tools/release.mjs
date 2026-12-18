@@ -14,8 +14,6 @@
 //       only to registered computers (license-server/tools/admin.mjs put).
 //
 //   node tools/release.mjs manager --version X.Y.Z [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
-//       Without --notes-*, the notes come from tools/release-notes.json
-//       ("manager" -> version); it stops before uploading if there are none.
 //       Publish LUMA Manager X.Y.Z. Takes the installers from the GitHub Actions
 //       build of that version; if the Mac build is missing (no runner), offers
 //       to build it on this Mac instead.
@@ -25,6 +23,22 @@
 //       Releases into R2, point the catalog at the license server, and ship
 //       it (serial +1). Release LUMA Manager 0.2.0 first: older managers
 //       show "update LUMA Manager" for plug-ins served from R2.
+//
+//   node tools/release.mjs notes --id ID|manager --version X.Y.Z [--notes-ko ...] [--allow-same-notes]
+//       Only show the notes a release would publish and check them against
+//       the local ../luma-releases/catalog.json. Changes nothing; exits 1
+//       when a release would stop. tools/release-all.sh runs it first.
+//
+// Release notes (plugin and manager): the version's notes in ko, en and ja.
+// --notes-* on the command line win; a language they leave out comes from
+// tools/release-notes.json ("manager" or the plug-in id -> version) or the
+// plug-in's packaging/release-notes.json (../<id>/, ../luma-toolkit/ for
+// mykit). A missing language, or no notes at all, stops before anything is
+// uploaded. Before uploading it shows all three texts and where they came
+// from, and stops when one is the same as the previous version's (as 0.2.3
+// shipped with 0.2.2's notes); --allow-same-notes lets that through after a
+// question (--yes alone does not). The catalog keeps every served version's
+// notes in "changelog", filled from those files (see tools/notes.mjs).
 //
 //   node tools/release.mjs repair-previous
 //       Give every "previous" build back the components it had while it was
@@ -52,6 +66,7 @@ import readline from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { LANGS, loadNoteSources, resolveReleaseNotes, sameAsPrevious, tidyChangelog, formatReview } from './notes.mjs';
 
 const require = createRequire(import.meta.url);
 const { verifySignature, validateCatalog, readCatalogBundle } = require('../src/core/catalog.js');
@@ -76,7 +91,7 @@ function args(list) {
     const item = list[i];
     if (!item.startsWith('--')) { out._.push(item); continue; }
     const key = item.slice(2);
-    if (['yes', 'dry-run'].includes(key)) out[key] = true;
+    if (['yes', 'dry-run', 'allow-same-notes'].includes(key)) out[key] = true;
     else { out[key] = list[i + 1]; i++; }
   }
   return out;
@@ -125,16 +140,77 @@ async function confirm(question) {
   return ['y', 'yes', 'ㅛ', 'ㅛㄷㄴ'].includes(answer);
 }
 
-// Notes passed on the command line win; otherwise they come from
-// tools/release-notes.json (key "manager" or the plug-in id, then the version).
-// Stops before anything is uploaded when neither has notes for this version.
+// The note files (tools/release-notes.json, plug-ins' packaging/release-notes.json).
+let noteSources = null;
+function sources(opts) {
+  if (!noteSources) {
+    try { noteSources = loadNoteSources(opts.base ? { base: path.resolve(opts.base) } : {}); } catch (error) { die(error.message); }
+  }
+  return noteSources;
+}
+
+// The version's notes in ko, en and ja: --notes-* first, each missing
+// language from the note files. Stops before anything is uploaded when one
+// is missing. Sets opts['notes-*'] (passed on to catalog.mjs).
 function fillNotes(opts, key, version) {
-  if (['ko', 'en', 'ja'].some((l) => opts[`notes-${l}`])) return;
-  let notes;
-  try { notes = JSON.parse(fs.readFileSync(path.join(repoRoot, 'tools', 'release-notes.json'), 'utf8'))[key]?.[version]; } catch { notes = undefined; }
-  if (!notes) die(`${key} ${version} 릴리스 노트가 없습니다. tools/release-notes.json 에 적거나 --notes-ko/en/ja 로 넘겨 주세요.`);
-  for (const l of ['ko', 'en', 'ja']) if (notes[l]) opts[`notes-${l}`] = notes[l];
-  console.log(`릴리스 노트: tools/release-notes.json 의 ${key} ${version}`);
+  const cli = Object.fromEntries(LANGS.map((l) => [l, opts[`notes-${l}`]]));
+  let resolved;
+  try { resolved = resolveReleaseNotes({ id: key, version, cli, sources: sources(opts) }); } catch (error) { die(error.message); }
+  const { notes, origin, missing } = resolved;
+  if (missing.length === LANGS.length) die(`${key} ${version} 릴리스 노트가 없습니다. ${key === 'manager' ? 'tools/release-notes.json' : `tools/release-notes.json 이나 ${path.relative(repoRoot, sources(opts).files.plugin(key))}`} 에 적거나 --notes-ko/en/ja 로 넘겨 주세요.`);
+  if (missing.length) die(`${key} ${version} 릴리스 노트에 ${missing.join(', ')} 가 없습니다. 새 버전은 ko, en, ja 가 모두 있어야 합니다.`);
+  for (const l of LANGS) opts[`notes-${l}`] = notes[l];
+  opts.notesOrigin = origin;
+  return { notes, origin };
+}
+
+// Show the notes about to be published and stop on ones copied from the
+// previous version, unless --allow-same-notes and a "y" (also with --yes).
+async function reviewNotes(opts, { key, title, version, platforms, entry }) {
+  const notes = Object.fromEntries(LANGS.map((l) => [l, opts[`notes-${l}`]]));
+  let check;
+  try { check = sameAsPrevious({ entry, id: key, version, notes, sources: sources(opts) }); } catch (error) { die(error.message); }
+  step(`${title} ${version} 배포 노트 확인`);
+  console.log(formatReview({ title, version, platforms, notes, origin: opts.notesOrigin || {}, check }));
+  if (check.same.length) {
+    if (!opts['allow-same-notes']) die('이전 버전과 같은 노트입니다. 이 버전의 노트를 고치거나, 정말 같은 내용이면 --allow-same-notes 를 붙여 다시 실행하세요.');
+    if (!(await confirmAlways('이전 버전과 같은 노트로 배포할까요? (영문 y)'))) die('노트를 확인하세요.');
+  } else if (!(await confirm('이 노트로 배포할까요? (영문 y)'))) die('노트를 확인하세요.');
+  return check;
+}
+
+// Like confirm, but --yes does not answer it.
+async function confirmAlways(question) {
+  const saved = assumeYes;
+  assumeYes = false;
+  try { return await confirm(question); } finally { assumeYes = saved; }
+}
+
+// After catalog.mjs: fill this entry's changelog for its served versions
+// from the note files and keep releaseNotes on the headline version.
+function syncChangelog(opts, key, entry) {
+  let result;
+  try { result = tidyChangelog(entry, { id: key, sources: sources(opts) }); } catch (error) { die(error.message); }
+  if (result.added.length) console.log(`변경 내역 채움 (${key}): ${result.added.join(', ')}`);
+  for (const d of result.differs) console.log(`참고: ${key} ${d.version} 카탈로그 노트가 ${d.where} 와 다릅니다 (카탈로그 것을 유지).`);
+}
+
+// release.mjs notes: the review alone, against the local luma-releases.
+async function previewNotes(opts) {
+  const key = opts.id || die('--id 가 필요합니다 (플러그인 id 또는 manager)');
+  const version = opts.version || die('--version 이 필요합니다');
+  if (!isValid(version)) die(`버전 형식이 잘못됐습니다: ${version}`);
+  fillNotes(opts, key, version);
+  const catalogFile = path.join(path.resolve(opts.releases || path.join(repoRoot, '..', 'luma-releases')), 'catalog.json');
+  if (!fs.existsSync(catalogFile)) die(`${catalogFile} 이 없습니다 (--releases 로 지정).`);
+  const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
+  const entry = key === 'manager' ? catalog.manager : [...catalog.plugins, ...(catalog.apps || [])].find((p) => p.id === key);
+  const title = key === 'manager' ? 'LUMA Manager' : (entry && typeof entry.name === 'string' ? entry.name : key);
+  const notes = Object.fromEntries(LANGS.map((l) => [l, opts[`notes-${l}`]]));
+  let check;
+  try { check = sameAsPrevious({ entry, id: key, version, notes, sources: sources(opts) }); } catch (error) { die(error.message); }
+  console.log(formatReview({ title, version, platforms: Object.keys(entry?.platforms || {}), notes, origin: opts.notesOrigin, check }));
+  if (check.same.length && !opts['allow-same-notes']) die('이전 버전과 같은 노트입니다 (--allow-same-notes 로 허용).');
 }
 
 function notesArgs(opts) {
@@ -248,6 +324,7 @@ async function releasePlugin(opts) {
   const packages = { mac: opts.mac, win: opts.win };
   if (!packages.mac && !packages.win) die('--mac 또는 --win 패키지 ZIP 을 주세요.');
   for (const file of Object.values(packages).filter(Boolean)) if (!fs.existsSync(file)) die(`파일이 없습니다: ${file}`);
+  fillNotes(opts, id, version);
   const mismatched = Object.values(packages).filter((f) => f && !path.basename(f).includes(version));
   if (mismatched.length && !(await confirm(`파일 이름에 ${version} 이 없습니다 (${mismatched.map((f) => path.basename(f)).join(', ')}). 이 파일이 맞나요?`))) die('파일을 확인하세요.');
 
@@ -259,6 +336,8 @@ async function releasePlugin(opts) {
   const entry = [...catalog.plugins, ...(catalog.apps || [])].find((p) => p.id === id);
   if (!entry) die(`${id} 가 카탈로그에 없습니다. 새 플러그인은 처음 한 번 catalog.mjs add --template 으로 항목을 만드세요.`);
   const name = typeof entry.name === 'string' ? entry.name : id;
+  await reviewNotes(opts, { key: id, title: name, version, platforms: Object.keys(packages).filter((p) => packages[p]), entry });
+  const sameFlag = opts['allow-same-notes'] ? ['--allow-same-notes'] : [];
   if (opts['min-manager'] !== undefined && !isValid(opts['min-manager'])) die(`--min-manager 버전 형식이 잘못됐습니다: ${opts['min-manager']}`);
   // What each platform's current build installs: once it moves into "previous"
   // it must keep that list, not the new release's (see restorePrevious).
@@ -294,7 +373,7 @@ async function releasePlugin(opts) {
   for (const [platform, file] of Object.entries(packages)) {
     if (!file) continue;
     const absolute = path.resolve(file);
-    catalogTool(['add', '--catalog', catalogFile, '--plugin', id, '--platform', platform, '--version', version, '--zip', absolute, '--url', r2Url(absolute), ...notesArgs(opts)]);
+    catalogTool(['add', '--catalog', catalogFile, '--plugin', id, '--platform', platform, '--version', version, '--zip', absolute, '--url', r2Url(absolute), ...notesArgs(opts), ...sameFlag]);
     files.push({ platform, absolute });
   }
   // One release raises the serial once, however many platforms it carries.
@@ -302,6 +381,7 @@ async function releasePlugin(opts) {
   updated.serial = before + 1;
   const updatedEntry = [...updated.plugins, ...(updated.apps || [])].find((p) => p.id === id);
   restorePrevious(updatedEntry, replaced);
+  syncChangelog(opts, id, updatedEntry);
   if (opts['min-manager'] && (!updatedEntry.minManagerVersion || compare(updatedEntry.minManagerVersion, opts['min-manager']) < 0)) {
     updatedEntry.minManagerVersion = opts['min-manager'];
   }
@@ -394,6 +474,9 @@ async function releaseManager(opts) {
   const tag = `manager-v${version}`;
   const branch = `release/${tag}`;
   const dir = prepareReleases(opts, branch);
+  const current = JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8')).manager;
+  await reviewNotes(opts, { key: 'manager', title: 'LUMA Manager', version, platforms: ['mac', 'win'], entry: current });
+  const sameFlag = opts['allow-same-notes'] ? ['--allow-same-notes'] : [];
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'luma-release-'));
   try {
     const { dmg, zip, exe } = await managerInstallers(version, work);
@@ -401,12 +484,13 @@ async function releaseManager(opts) {
     const catalogFile = path.join(dir, 'catalog.json');
     const before = JSON.parse(fs.readFileSync(catalogFile, 'utf8')).serial || 0;
     const base = `https://github.com/${RELEASES_REPO}/releases/download/${tag}/`;
-    catalogTool(['manager', '--catalog', catalogFile, '--platform', 'mac', '--version', version, '--file', zip, '--url', base + path.basename(zip), ...notesArgs(opts)]);
-    catalogTool(['manager', '--catalog', catalogFile, '--platform', 'win', '--version', version, '--file', exe, '--url', base + path.basename(exe), ...notesArgs(opts)]);
+    catalogTool(['manager', '--catalog', catalogFile, '--platform', 'mac', '--version', version, '--file', zip, '--url', base + path.basename(zip), ...notesArgs(opts), ...sameFlag]);
+    catalogTool(['manager', '--catalog', catalogFile, '--platform', 'win', '--version', version, '--file', exe, '--url', base + path.basename(exe), ...notesArgs(opts), ...sameFlag]);
     const updated = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
     updated.serial = before + 1;
     // The manual download link goes to this release, not "latest" (which can be a plug-in).
     updated.manager.downloadUrl = `https://github.com/${RELEASES_REPO}/releases/tag/${tag}`;
+    syncChangelog(opts, 'manager', updated.manager);
     fs.writeFileSync(catalogFile, `${JSON.stringify(updated, null, 2)}\n`);
     if (opts['dry-run']) { pending = null; console.log(`\n--dry-run: ${catalogFile} 만 바꿨습니다 (serial ${updated.serial}). 되돌리려면: git -C "${dir}" checkout -f main`); return; }
 
@@ -543,7 +627,7 @@ async function moveToR2(opts) {
 
 const opts = args(process.argv.slice(2));
 assumeYes = opts.yes === true;
-const commands = { plugin: releasePlugin, manager: releaseManager, 'move-to-r2': moveToR2, 'repair-previous': repairPrevious };
+const commands = { plugin: releasePlugin, manager: releaseManager, notes: previewNotes, 'move-to-r2': moveToR2, 'repair-previous': repairPrevious };
 const command = commands[opts._[0]];
-if (!command) die('사용법: node tools/release.mjs plugin|manager|move-to-r2|repair-previous [옵션]  (파일 맨 위 설명 참고)');
+if (!command) die('사용법: node tools/release.mjs plugin|manager|notes|move-to-r2|repair-previous [옵션]  (파일 맨 위 설명 참고)');
 await command(opts);

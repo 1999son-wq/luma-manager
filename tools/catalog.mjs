@@ -6,7 +6,8 @@
 //       its public key to src/core/trust.js. Run once.
 //
 //   node tools/catalog.mjs add --catalog FILE --plugin ID --platform mac|win
-//       --version X.Y.Z --zip FILE --url HTTPS_URL [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
+//       --version X.Y.Z --zip FILE --url HTTPS_URL --notes-ko TEXT --notes-en TEXT --notes-ja TEXT
+//       [--allow-same-notes] [--no-notes]
 //       [--template FILE]   (where to take a new plug-in's entry from; default catalog/catalog.example.json)
 //       Record one built package: checks the ZIP, finds its top folder,
 //       makes sure every component listed for the plug-in is inside, and
@@ -15,9 +16,25 @@
 //       still install it (newest first, up to 20).
 //
 //   node tools/catalog.mjs manager --catalog FILE --platform mac|win --version X.Y.Z
-//       --file FILE --url HTTPS_URL [--notes-ko TEXT --notes-en TEXT --notes-ja TEXT]
+//       --file FILE --url HTTPS_URL --notes-ko TEXT --notes-en TEXT --notes-ja TEXT
+//       [--allow-same-notes] [--no-notes]
 //       Record a LUMA Manager build for self-update: the mac .zip (not the
 //       .dmg) or the Windows setup .exe.
+//
+//   Release notes (0.3.0+): add and manager need the notes of the version in
+//   all three languages, and stop when a language has the same text as the
+//   previous version's (--allow-same-notes when that is really intended).
+//   They go into the entry's "changelog" (version -> notes, kept for the
+//   versions still served) and into "releaseNotes", which LUMA Manager 0.2.x
+//   and older show; that always describes the headline version. --no-notes
+//   records a build without notes (releaseNotes is then dropped rather than
+//   left describing another version).
+//
+//   node tools/catalog.mjs changelog --catalog FILE [--base DIR]
+//       Fill each entry's changelog from tools/release-notes.json and the
+//       plug-ins' packaging/release-notes.json (in DIR, default the folder
+//       holding luma-manager) for the versions still served, never
+//       overwriting the catalog, and raise the serial when something changed.
 //
 //   Both add and manager raise the catalog's "serial" by one. The app refuses
 //   a catalog whose serial is lower than one it has already seen.
@@ -39,9 +56,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { LANGS, resolveReleaseNotes, sameAsPrevious, recordNotes, tidyChangelog, loadNoteSources, checkCatalogNotes, LANG_NAMES } from './notes.mjs';
 
 const require = createRequire(import.meta.url);
-const { validateCatalog, verifySignature, makeCatalogBundle, readCatalogBundle } = require('../src/core/catalog.js');
+const { validateCatalog, verifySignature, makeCatalogBundle, readCatalogBundle, changelogProblems } = require('../src/core/catalog.js');
 const { listEntries, checkEntries } = require('../src/core/zip.js');
 const { isValid } = require('../src/core/version.js');
 
@@ -49,13 +67,47 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const trustFile = path.join(here, '..', 'src', 'core', 'trust.js');
 const defaultKey = path.join(os.homedir(), '.luma-manager', 'catalog-signing-key.pem');
 
+// Flags without a value.
+const FLAGS = ['offline', 'allow-same-notes', 'no-notes'];
 function args(list) {
   const out = { _: [] };
   for (let i = 0; i < list.length; i++) {
-    if (list[i].startsWith('--')) out[list[i].slice(2)] = list[i + 1], i++;
-    else out._.push(list[i]);
+    const key = list[i].startsWith('--') ? list[i].slice(2) : null;
+    if (key === null) out._.push(list[i]);
+    else if (FLAGS.includes(key)) out[key] = true;
+    else out[key] = list[i + 1], i++;
   }
   return out;
+}
+
+// The notes of the version being recorded: all three languages, not copied
+// from the previous version. null with --no-notes.
+function releaseNotesFrom(opts, entry, id, version) {
+  if (opts['no-notes']) {
+    if (LANGS.some((l) => opts[`notes-${l}`])) die('--no-notes and --notes-* together');
+    console.log(`warning: ${id} ${version} is recorded without release notes (--no-notes).`);
+    return null;
+  }
+  const cli = Object.fromEntries(LANGS.map((l) => [l, opts[`notes-${l}`]]));
+  const { notes, missing } = resolveReleaseNotes({ id, version, cli });
+  if (missing.length === LANGS.length) die(`release notes for ${id} ${version} are missing: pass --notes-ko, --notes-en and --notes-ja (or --no-notes).`);
+  if (missing.length) die(`release notes for ${id} ${version} lack ${missing.map((l) => `--notes-${l}`).join(', ')}: a new release needs ko, en and ja.`);
+  const check = sameAsPrevious({ entry, id, version, notes });
+  if (check.same.length && !opts['allow-same-notes']) {
+    die(`the notes for ${id} ${version} are the same as the previous version's (${check.same.map((s) => `${LANG_NAMES[s.lang]}: ${s.where}`).join('; ')}). Write this version's notes, or pass --allow-same-notes if that is intended.`);
+  }
+  return notes;
+}
+
+// After a build is recorded: notes into changelog (or none), changelog kept to
+// the versions served, releaseNotes = the headline version's notes or absent.
+function applyNotes(entry, version, notes, headlineBefore) {
+  if (notes) recordNotes(entry, version, notes);
+  tidyChangelog(entry);
+  const headline = entry.latestVersion || entry.version;
+  if (!entry.changelog?.[headline] && headline !== headlineBefore) delete entry.releaseNotes;
+  const problems = changelogProblems(entry);
+  if (problems.length) die(problems.join('; '));
 }
 
 function die(message) {
@@ -142,6 +194,8 @@ async function add(opts) {
   }
   if (!plugin.platforms[platform]) plugin.platforms[platform] = template().platforms[platform];
   const build = plugin.platforms[platform];
+  const headlineBefore = plugin.version;
+  const notes = releaseNotesFrom(opts, plugin, id, version);
 
   const allowSymlinks = build.components.some((c) => c.type === 'app');
   const entries = checkEntries(await listEntries(zip), { allowSymlinks }).filter((e) => !e.name.startsWith('__MACOSX/'));
@@ -170,8 +224,7 @@ async function add(opts) {
   const versions = Object.values(plugin.platforms).map((b) => b.version || plugin.version);
   const { compare } = require('../src/core/version.js');
   plugin.version = versions.sort(compare).at(-1);
-  const notes = Object.fromEntries(['ko', 'en', 'ja'].filter((l) => opts[`notes-${l}`]).map((l) => [l, opts[`notes-${l}`]]));
-  if (Object.keys(notes).length) plugin.releaseNotes = notes;
+  applyNotes(plugin, version, notes, headlineBefore);
   catalog.serial = (catalog.serial || 0) + 1;
   validateCatalog(catalog);
   writeJson(catalogFile, catalog);
@@ -196,6 +249,8 @@ async function manager(opts) {
   }
   const catalog = readJson(catalogFile);
   const bytes = fs.readFileSync(file);
+  const headlineBefore = catalog.manager && catalog.manager.latestVersion;
+  const notes = releaseNotesFrom(opts, catalog.manager, 'manager', version);
   catalog.manager = catalog.manager || { latestVersion: version };
   catalog.manager.platforms = catalog.manager.platforms || {};
   catalog.manager.platforms[platform] = {
@@ -203,8 +258,7 @@ async function manager(opts) {
   };
   const { compare } = require('../src/core/version.js');
   catalog.manager.latestVersion = Object.values(catalog.manager.platforms).map((b) => b.version).sort(compare).at(-1);
-  const notes = Object.fromEntries(['ko', 'en', 'ja'].filter((l) => opts[`notes-${l}`]).map((l) => [l, opts[`notes-${l}`]]));
-  if (Object.keys(notes).length) catalog.manager.releaseNotes = notes;
+  applyNotes(catalog.manager, version, notes, headlineBefore);
   catalog.serial = (catalog.serial || 0) + 1;
   validateCatalog(catalog);
   writeJson(catalogFile, catalog);
@@ -243,6 +297,27 @@ async function sign(opts) {
   console.log(`Signed: ${catalogFile}.sig and ${bundleFile}`);
 }
 
+function changelog(opts) {
+  const catalogFile = need(opts, 'catalog');
+  const catalog = readJson(catalogFile);
+  const sources = loadNoteSources(opts.base ? { base: path.resolve(opts.base) } : {});
+  const before = JSON.stringify(catalog);
+  const items = [...catalog.plugins, ...(catalog.apps || [])].map((p) => [p.id, p]);
+  if (catalog.manager) items.push(['manager', catalog.manager]);
+  for (const [id, entry] of items) {
+    const { added, differs } = tidyChangelog(entry, { id, sources });
+    if (added.length) console.log(`${id}: notes added for ${added.join(', ')}`);
+    for (const d of differs) console.log(`warning: ${id} ${d.version}: the catalog's notes differ from ${d.where} (the catalog's are kept)`);
+  }
+  if (JSON.stringify(catalog) === before) { console.log('Nothing to change.'); return; }
+  catalog.serial = (catalog.serial || 0) + 1;
+  validateCatalog(catalog);
+  const { errors } = checkCatalogNotes(catalog);
+  if (errors.length) die(errors.join('\n'));
+  writeJson(catalogFile, catalog);
+  console.log(`Changelog updated (serial ${catalog.serial}). Next: run "sign".`);
+}
+
 function verify(opts) {
   const catalogFile = need(opts, 'catalog');
   const bytes = fs.readFileSync(catalogFile);
@@ -259,12 +334,19 @@ function verify(opts) {
     console.log('Bundle missing (catalog.bundle.json): run "sign" again');
     ok = false;
   }
-  if (ok) validateCatalog(JSON.parse(bytes.toString('utf8')));
+  if (ok) {
+    const catalog = validateCatalog(JSON.parse(bytes.toString('utf8')));
+    // Release notes: broken ones stop the release, gaps are only reported.
+    const { errors, warnings } = checkCatalogNotes(catalog);
+    for (const line of warnings) console.log(`Notes warning: ${line}`);
+    for (const line of errors) console.log(`Notes INVALID: ${line}`);
+    ok = !errors.length;
+  }
   process.exit(ok ? 0 : 1);
 }
 
 const opts = args(process.argv.slice(2));
-const commands = { keygen, add, manager, sign, verify };
+const commands = { keygen, add, manager, changelog, sign, verify };
 const command = commands[opts._[0]];
 if (!command) die(`usage: node tools/catalog.mjs ${Object.keys(commands).join('|')} [options]  (see the top of this file)`);
 await command(opts);
