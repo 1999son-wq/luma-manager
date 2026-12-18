@@ -1,0 +1,80 @@
+/* Canonical LUMA type and spacing; sync with scripts/sync-motion.mjs. */
+:root {
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-6:24px; --space-8:32px;
+  --type-title:13px; --type-section:10px; --type-body:12px; --type-button:12px; --type-caption:11px;
+  --weight-title:600; --weight-section:600; --weight-body:400; --weight-button:500;
+  --line-title:1.3; --line-body:1.5; --line-control:1.25; --line-caption:1.45;
+  --tracking-title:-.01em; --tracking-body:.005em; --tracking-small:.025em; --tracking-caps:.06em;
+  --control-height:32px; --control-compact:24px; --corner-control:8px; --corner-surface:12px;
+  --icon-size:18px; --icon-small:16px; --edge-space:12px; --section-space:16px; --control-gap:8px;
+  --gap:var(--space-2); --gap-s:var(--space-2); --pad:var(--edge-space); --btn:var(--control-height); --ctl:var(--control-height); --radius:var(--corner-control); --radius-float:var(--corner-surface);
+}
+:lang(ko), :lang(ja) { --tracking-title:0em; --tracking-body:0em; --tracking-small:.01em; --tracking-caps:.015em; }
+html[data-luma-product=manager] { --type-title:16px; --type-section:12px; --type-body:14px; --type-button:14px; --type-caption:12px; --edge-space:24px; --section-space:24px; }
+body { font-size:var(--type-body); font-weight:var(--weight-body); line-height:var(--line-body); letter-spacing:var(--tracking-body); }
+button, input, select, textarea { letter-spacing:inherit; }
+button { font-size:var(--type-button); font-weight:var(--weight-button); line-height:var(--line-control); }
+.brand, .brand-name { letter-spacing:var(--tracking-body); }
+.page-title, .inspector-name, h3 { font-size:var(--type-title); font-weight:var(--weight-title); line-height:var(--line-title); letter-spacing:var(--tracking-title); }
+.section-title, .section-head, .menu .menu-label, h2 { font-size:var(--type-section); font-weight:var(--weight-section); line-height:var(--line-caption); letter-spacing:var(--tracking-caps); }
+.section-title.as-is { letter-spacing:var(--tracking-small); }
+.note, .muted, .menu .menu-note, .comp-meta, .inspector-sub, .rz-note { font-size:var(--type-caption); line-height:var(--line-caption); letter-spacing:var(--tracking-small); }
+/* Scrollbars as in After Effects panels: no light track, a thin dark-gray thumb that lightens on hover/drag (CEP Chromium 88: ::-webkit-scrollbar). */
+::-webkit-scrollbar { width:10px; height:10px; background-color:transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background-color:transparent; }
+::-webkit-scrollbar-thumb { background-color:#4A4A4A; background-clip:padding-box; border:2px solid transparent; border-radius:6px; min-width:24px; min-height:24px; }
+::-webkit-scrollbar-thumb:hover { background-color:#5E5E5E; }
+::-webkit-scrollbar-thumb:active { background-color:#6E6E6E; }
+::-webkit-scrollbar-button { display:none; width:0; height:0; }
+.value, output, input[type=number], .versions b, .zoom-label, .progress { font-variant-numeric:tabular-nums; }
+.icon { width:var(--icon-size); height:var(--icon-size); }
+.page { padding-right:var(--edge-space); padding-left:var(--edge-space); padding-bottom:var(--edge-space); }
+.page-body { column-gap:var(--section-space); row-gap:var(--space-3); }
+.row, .tool-group, .actions { gap:var(--control-gap); }
+.inspector-body { padding-right:var(--edge-space); padding-left:var(--edge-space); }
+html[data-luma-product=manager] .card, html[data-luma-product=manager] .targets { padding:var(--space-4); border-radius:var(--corner-surface); }
+html[data-luma-product=manager] .banner { padding:var(--space-3) var(--space-4); margin-bottom:var(--space-3); }
+html[data-luma-product=manager] button:not(.link):not(.chip-remove) { min-height:var(--control-height); padding-right:var(--space-3); padding-left:var(--space-3); }
+@media (max-width:640px) {
+  html[data-luma-product=physics] body { grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr) auto; }
+  html[data-luma-product=physics] .toolbar { flex-wrap:wrap; padding:var(--space-2); gap:var(--space-1); }
+  html[data-luma-product=physics] .toolbar, html[data-luma-product=physics] .workspace, html[data-luma-product=physics] .library { min-width:0; }
+  html[data-luma-product=physics] .toolbar > * { max-width:100%; }
+  html[data-luma-product=physics] .statusbar { flex-wrap:wrap; height:auto; min-height:40px; padding:var(--space-1); gap:var(--space-1); }
+  html[data-luma-product=physics] .statusbar .icon-btn { flex:none; }
+  html[data-luma-product=physics] .status-text, html[data-luma-product=physics] .sim-status { white-space:normal; min-width:0; }
+  html[data-luma-product=physics] .scrub { min-width:40px; flex:1 1 64px; }
+  html[data-luma-product=physics] .widget { max-width:calc(100% - 24px); }
+  html[data-luma-product=physics] .toolbar-spacer { display:none; }
+  html[data-luma-product=physics] .tool-group { flex-wrap:wrap; }
+  html[data-luma-product=physics] .workspace { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(100px,.8fr) minmax(0,1fr); }
+  html[data-luma-product=physics] .inspector { min-width:0; border-left:0; border-top:1px solid var(--divider); }
+  html[data-luma-product=physics] .library-head { flex-wrap:wrap; }
+  html[data-luma-product=physics] .tabs.compact { flex-wrap:wrap; }
+  html[data-luma-product=physics] .search { width:100%; }
+  html[data-luma-product=physics] .cards { grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); max-height:144px; }
+}
+@media (max-width:240px) {
+  html[data-luma-product=physics] .toasts { width:calc(100% - 16px); }
+  html[data-luma-product=physics] .toast { width:100%; max-width:100%; min-width:0; }
+  html[data-luma-product=physics] .toast > span { min-width:0; overflow-wrap:anywhere; }
+  html[data-luma-product=physics] .toast:not(.error) > span { min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  html[data-luma-product=physics] .toast > .icon { flex:none; }
+  html[data-luma-product=physics] .comp-name { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  html[data-luma-product=physics] .tooltip { width:max-content; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .menu, .tooltip { min-width:0; max-width:calc(100vw - 16px); overflow-wrap:anywhere; }
+  .menu { width:calc(100vw - 16px); max-height:calc(100vh - 16px); overflow-y:auto; }
+  .menu .menu-item { height:auto; min-height:32px; white-space:normal; }
+  :root { --edge-space:8px; --section-space:12px; --control-gap:4px; }
+  html[data-luma-product=manager] { --edge-space:8px; --section-space:16px; }
+  html[data-luma-product=manager] main { padding:var(--space-2); }
+  html[data-luma-product=manager] .card, html[data-luma-product=manager] .targets { padding:var(--space-2); }
+  html[data-luma-product=manager] .topbar, html[data-luma-product=manager][data-platform] .topbar { padding:var(--space-2); }
+  html[data-luma-product=manager] .brand { flex-wrap:wrap; min-width:0; }
+  html[data-luma-product=manager] .card-main, html[data-luma-product=manager] .title-row { min-width:0; flex-wrap:wrap; overflow-wrap:anywhere; }
+  html[data-luma-product=physics] .field { grid-template-columns:minmax(0,1fr) 62px 18px; gap:var(--space-1); }
+  html[data-luma-product=physics] .field label { grid-column:1/-1; white-space:normal; overflow:visible; }
+  html[data-luma-product=physics] .field input { min-width:0; }
+  html[data-luma-product=physics] .seg button { white-space:normal; overflow-wrap:anywhere; height:auto; min-height:32px; }
+  html[data-luma-product=physics] .comp-info { max-width:100%; border:0; padding:0; }
+}

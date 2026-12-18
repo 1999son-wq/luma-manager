@@ -415,17 +415,23 @@
 
   function progressView(plugin) {
     const progress = ui.progress[plugin.id];
-    if (!progress) return null;
+    if (!progress) { progressNodes.delete(plugin.id); return null; }
     const label = t().phase[progress.phase] || '';
     const ratio = progress.phase === 'download' && progress.total ? progress.received / progress.total : null;
     const bar = el('div', { class: `bar${ratio == null ? ' indeterminate' : ''}` }, el('span'));
-    if (ratio != null) bar.firstChild.style.width = `${Math.round(ratio * 100)}%`;
-    return el('div', { class: 'progress' }, bar, el('span', { class: 'muted' },
-      ratio != null ? `${label} ${Math.round(ratio * 100)}%` : label));
+    if (ratio != null) { bar.firstChild.style.width = '100%'; bar.firstChild.style.transform = `scaleX(${Math.max(0, Math.min(1, ratio))})`; };
+    const text = ratio != null ? `${label} ${Math.round(ratio * 100)}%` : label;
+    let node = progressNodes.get(plugin.id);
+    if (!node) { node = el('div', { class: 'progress' }, bar, el('span', { class: 'muted' }, text)); progressNodes.set(plugin.id, node); }
+    else { const current = node.firstChild; current.className = bar.className; current.firstChild.style.width = bar.firstChild.style.width; current.firstChild.style.transform = bar.firstChild.style.transform; node.lastChild.textContent = text; }
+    return node;
   }
 
+  const cardStates = new Map();
+  const progressNodes = new Map();
   function renderPlugins() {
     const box = $('plugins');
+    const before = LumaMotion.capture(box);
     box.replaceChildren();
     for (const plugin of ui.status.plugins) {
       const versions = el('div', { class: 'versions' },
@@ -451,7 +457,7 @@
       let hint = null;
       if (plugin.status === 'external') hint = fill(t().externalNote, { v: plugin.externalVersion === 'unknown' ? '' : plugin.externalVersion });
       if (plugin.status === 'broken') hint = t().brokenNote;
-      box.append(el('article', { class: `card status-${plugin.status}` },
+      box.append(el('article', { class: `card status-${plugin.status}`, 'data-motion-key': plugin.id },
         el('div', { class: 'card-main' },
           el('div', { class: 'title-row' },
             el('h3', {}, local(plugin.name)),
@@ -465,6 +471,7 @@
           progressView(plugin)),
         el('div', { class: 'card-actions' }, pluginActions(plugin))));
     }
+    LumaMotion.flip(box, before);
   }
 
   function render() {
@@ -486,6 +493,7 @@
     renderBanners();
     renderTargets();
     renderPlugins();
+    Array.from($('plugins').children).forEach((node, i) => { const p = s.plugins[i]; if (!p) return; if (cardStates.has(p.id) && cardStates.get(p.id) !== p.status) LumaMotion.enter(node.querySelector('.badge') || node); cardStates.set(p.id, p.status); });
     if ($('versions-dialog').open) {
       const plugin = s.plugins.find(p => p.id === ui.versionsPlugin);
       if (plugin?.versions) { const top = $('versions-dialog').scrollTop; openVersions(plugin); $('versions-dialog').scrollTop = top; }
@@ -752,7 +760,14 @@
   api.onProgress((progress) => {
     if (!ui.progress[progress.id]) return;
     ui.progress[progress.id] = progress;
-    preserveView(() => { if (progress.id === '__manager__') renderBanners(); else renderPlugins(); });
+    if (progress.id === '__manager__') { preserveView(renderBanners); return; }
+    const node = progressNodes.get(progress.id);
+    if (!node || !node.isConnected) { preserveView(renderPlugins); return; }
+    const ratio = progress.phase === 'download' && progress.total ? Math.max(0, Math.min(1, progress.received / progress.total)) : null;
+    node.firstChild.classList.toggle('indeterminate', ratio == null);
+    node.firstChild.firstChild.style.width = ratio == null ? '35%' : '100%';
+    node.firstChild.firstChild.style.transform = ratio == null ? '' : `scaleX(${ratio})`;
+    LumaMotion.number(node.lastChild, ratio == null ? (t().phase[progress.phase] || '') : `${t().phase[progress.phase] || ''} ${Math.round(ratio * 100)}%`);
   });
   $('versions-dialog').addEventListener('close', () => {
     [...document.querySelectorAll('[data-focus-key]')].find(n => n.dataset.focusKey === ui.versionsTrigger)?.focus({ preventScroll: true });

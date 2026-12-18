@@ -1,0 +1,56 @@
+/* Generated consumers must not be edited; shared/motion is canonical. */
+:root { --motion-fade: 120ms; --motion-enter: 220ms; --motion-ease: cubic-bezier(.2,.8,.2,1); }
+button:focus-visible, input:focus-visible, summary:focus-visible, [role=tab]:focus-visible { outline: 2px solid var(--primary, var(--accent, #378BD6)); outline-offset: 2px; }
+:is(.btn,.tool,.tab-btn,.tab,.primary,.ghost):not(:disabled):active { transform: scale(.97); }
+button { transition: transform var(--motion-fade) var(--motion-ease); }
+input[type=range]::-webkit-slider-thumb { transition: transform var(--motion-fade) var(--motion-ease); }
+input[type=range]:active::-webkit-slider-thumb { transform: scale(1.08); }
+@media (prefers-reduced-motion: reduce) { input[type=range]:active::-webkit-slider-thumb { transform: none; } }
+
+.toast { animation: none; }
+.toast.leaving { transition: opacity var(--motion-fade); transform: none; }
+.bar span { transform-origin: left; transition: transform var(--motion-fade) linear; }
+.bar.indeterminate span { animation: luma-progress 1.1s ease-in-out infinite; }
+@keyframes luma-progress { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) {
+  :is(.btn,.tool,.tab-btn,.tab,.primary,.ghost):not(:disabled):active { transform: none; }
+  *, *::before, *::after { animation: none !important; transition-property: opacity !important; transition-duration: 80ms !important; }
+}
+
+.motion-toggle { position:relative; display:inline-block; width:30px; height:18px; flex:0 0 30px; vertical-align:middle; }
+.motion-toggle input[type=checkbox] { position:absolute; inset:0; width:30px; height:18px; margin:0; opacity:0; z-index:1; cursor:pointer; }
+.motion-track { display:block; width:30px; height:18px; border-radius:10px; background:#555; pointer-events:none; }
+.motion-toggle input:checked + .motion-track { background:var(--primary,var(--accent,#378bd6)); }
+.motion-toggle input:focus-visible + .motion-track { outline:2px solid var(--primary,var(--accent,#378bd6)); outline-offset:2px; }
+.motion-toggle input:disabled + .motion-track { opacity:.4; }
+.motion-knob { display:block; position:absolute; top:3px; left:3px; width:12px; height:12px; border-radius:50%; background:#fff; }
+.motion-indicator { position:absolute; left:0; top:0; width:1px; height:2px; background:var(--primary,var(--accent,#378bd6)); transform-origin:0 0; pointer-events:none; }
+#tabbar, .tabs, .inspector .tabbar { position:relative; }
+.motion-exit { padding:18px; background:#232323; color:#eee; border:1px solid #444; border-radius:10px; }
+
+/* Product hover/press rules also opt out; transition:none alone does not remove transforms. */
+@media (prefers-reduced-motion: reduce) {
+  .btn:hover, .btn:active, .icon-btn:hover, .icon-btn:active, .tool:hover, .tool:active,
+  .seg button:hover, .seg button:active, .preset:hover, .swatch:hover, .card:hover, .card:active { transform:none; }
+  input[type=range].dragging::-webkit-slider-thumb { transform:none; }
+}
+.tabbar .tab-btn.active::after { display:none; }
+
+/* JS owns these transitions; avoid a second CSS easing layer, especially reduced opacity. */
+[data-motion-managed], [data-motion-moving] { transition:none !important; }
+
+/* Owner-approved exception: quiet 120ms color feedback on small controls. */
+button, .btn, .icon-btn, .tool, .tab-btn, .tab, .seg button, .card, .preset, .swatch, .chip, .motion-track {
+  transition-property:transform,opacity,background-color,border-color,color;
+  transition-duration:120ms;
+  transition-timing-function:var(--motion-ease);
+}
+.graph .handle .dot { transition-property:transform,opacity; }
+@media (prefers-reduced-motion: reduce) {
+  button, .btn, .icon-btn, .tool, .tab-btn, .tab, .seg button, .card, .preset, .swatch, .chip, .motion-track {
+    transition-property:background-color,border-color,color,opacity !important;
+    transition-duration:120ms,120ms,120ms,80ms !important;
+  }
+}
+/* JS owns its current values; prevent a second opacity/transform easing layer. */
+[data-motion-managed], [data-motion-moving] { transition:none !important; }
