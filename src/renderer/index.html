@@ -1,11 +1,14 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html data-luma-product="manager" lang="ko">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LUMA Manager</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="design.css">
+  <link rel="stylesheet" href="motion.css">
+  <script src="motion.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -42,7 +45,7 @@
     </div>
   </div>
 
-  <dialog id="settings-dialog">
+  <dialog data-motion="enter" id="settings-dialog">
     <form method="dialog">
       <h3 id="settings-title"></h3>
       <section class="settings-section">
@@ -59,7 +62,7 @@
     </form>
   </dialog>
 
-  <dialog id="versions-dialog" aria-labelledby="versions-title" aria-describedby="versions-note">
+  <dialog data-motion="enter" id="versions-dialog" aria-labelledby="versions-title" aria-describedby="versions-note">
     <form method="dialog">
       <h3 id="versions-title"></h3>
       <p id="versions-note" class="note"></p>
@@ -68,9 +71,9 @@
     </form>
   </dialog>
 
-  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="toast" data-motion="enter" class="toast" role="status" hidden></div>
 
-  <dialog id="confirm">
+  <dialog data-motion="enter" id="confirm">
     <form method="dialog">
       <h3 id="confirm-title"></h3>
       <p id="confirm-body"></p>
