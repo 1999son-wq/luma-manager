@@ -19,6 +19,13 @@ button { font-size:var(--type-button); font-weight:var(--weight-button); line-he
 .section-title, .section-head, .menu .menu-label, h2 { font-size:var(--type-section); font-weight:var(--weight-section); line-height:var(--line-caption); letter-spacing:var(--tracking-caps); }
 .section-title.as-is { letter-spacing:var(--tracking-small); }
 .note, .muted, .menu .menu-note, .comp-meta, .inspector-sub, .rz-note { font-size:var(--type-caption); line-height:var(--line-caption); letter-spacing:var(--tracking-small); }
+/* Scrollbars as in After Effects panels: no light track, a thin dark-gray thumb that lightens on hover/drag (CEP Chromium 88: ::-webkit-scrollbar). */
+::-webkit-scrollbar { width:10px; height:10px; background-color:transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background-color:transparent; }
+::-webkit-scrollbar-thumb { background-color:#4A4A4A; background-clip:padding-box; border:2px solid transparent; border-radius:6px; min-width:24px; min-height:24px; }
+::-webkit-scrollbar-thumb:hover { background-color:#5E5E5E; }
+::-webkit-scrollbar-thumb:active { background-color:#6E6E6E; }
+::-webkit-scrollbar-button { display:none; width:0; height:0; }
 .value, output, input[type=number], .versions b, .zoom-label, .progress { font-variant-numeric:tabular-nums; }
 .icon { width:var(--icon-size); height:var(--icon-size); }
 .page { padding-right:var(--edge-space); padding-left:var(--edge-space); padding-bottom:var(--edge-space); }
